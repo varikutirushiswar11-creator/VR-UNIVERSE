@@ -599,7 +599,20 @@ export default function App() {
   })
   const vaultFileInputRef = useRef(null)
   const liveSyncPeerRef = useRef(null)
-  const [activeTab, setActiveTab] = useState('home') // 'home' | 'albums' | 'chat' | 'notes' | 'dates' | 'account'
+  const [activeTab, setActiveTab] = useState('home') // 'home' | 'moments' | 'albums' | 'together' | 'profile'
+  const [togetherSubTab, setTogetherSubTab] = useState('chat') // 'chat' | 'dates' | 'notes'
+
+  // Android & iOS Native Haptic Feedback Helper
+  function triggerHaptic(type = 'light') {
+    if (typeof window !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        if (type === 'light') navigator.vibrate(8)
+        else if (type === 'medium') navigator.vibrate(18)
+        else if (type === 'heavy') navigator.vibrate([15, 40, 15])
+        else if (type === 'success') navigator.vibrate([12, 30, 15])
+      } catch {}
+    }
+  }
 
   // Private One-to-One Chat & WebRTC Calling State
   const [chatMessages, setChatMessages] = useState(() => {
@@ -691,7 +704,7 @@ export default function App() {
           return updated
         })
 
-        if (activeTab !== 'chat') {
+        if (activeTab !== 'chat' && (activeTab !== 'together' || togetherSubTab !== 'chat')) {
           setUnreadChatCount(prev => prev + 1)
           const sender = newMsg.sender_name || 'Your partner'
           const preview = newMsg.media_type === 'image' ? 'Sent a photo 📷' : (newMsg.content?.slice(0, 45) || 'New message')
@@ -726,13 +739,64 @@ export default function App() {
     }
   }, [space?.id, session?.user?.phone])
 
-  // Mark messages as read when activeTab is 'chat'
+  // Mark messages as read when activeTab is 'chat' or 'together' with chat subtab
   useEffect(() => {
-    if (activeTab === 'chat' && chatServiceRef.current && chatMessages.length > 0) {
+    const isChatActive = activeTab === 'chat' || (activeTab === 'together' && togetherSubTab === 'chat')
+    if (isChatActive && chatServiceRef.current && chatMessages.length > 0) {
       chatServiceRef.current.markAsRead(chatMessages)
       setUnreadChatCount(0)
     }
-  }, [activeTab, chatMessages.length])
+  }, [activeTab, togetherSubTab, chatMessages.length])
+
+  // Android Hardware/Gesture Back-Button Support (popstate)
+  useEffect(() => {
+    const handlePopState = () => {
+      if (showPhotoViewer) {
+        setShowPhotoViewer(false)
+        return
+      }
+      if (showCinemaPlayer) {
+        setShowCinemaPlayer(false)
+        return
+      }
+      if (showSlideshow) {
+        setShowSlideshow(false)
+        return
+      }
+      if (showNewAlbum || showTheme || showInvite || showJoin || showSetDateModal || showConfirmDelete || showStorageModal || showNotificationsModal || mobileMenu) {
+        setShowNewAlbum(false)
+        setShowTheme(false)
+        setShowInvite(false)
+        setShowJoin(false)
+        setShowSetDateModal(false)
+        setShowConfirmDelete(false)
+        setShowStorageModal(false)
+        setShowNotificationsModal(false)
+        setMobileMenu(false)
+        return
+      }
+      if (activeAlbumView) {
+        setActiveAlbumView(null)
+        return
+      }
+      if (activeTab !== 'home') {
+        setActiveTab('home')
+      }
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [showPhotoViewer, showCinemaPlayer, showSlideshow, showNewAlbum, showTheme, showInvite, showJoin, showSetDateModal, showConfirmDelete, showStorageModal, showNotificationsModal, mobileMenu, activeAlbumView, activeTab])
+
+  // Android Viewport Keyboard Detection: Hide floating nav when keyboard opens
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return
+    const handleViewportResize = () => {
+      const isKeyboard = window.visualViewport.height < window.innerHeight * 0.75
+      document.body.classList.toggle('keyboard-open', isKeyboard)
+    }
+    window.visualViewport.addEventListener('resize', handleViewportResize)
+    return () => window.visualViewport?.removeEventListener('resize', handleViewportResize)
+  }, [])
 
   function handleSendMessage({ content }) {
     if (!chatServiceRef.current || !content?.trim()) return
@@ -2232,11 +2296,24 @@ export default function App() {
     }
   }
 
+  const lastPhotoTapTimeRef = useRef(0)
+  function handlePhotoDoubleTap() {
+    const now = Date.now()
+    if (now - lastPhotoTapTimeRef.current < 320) {
+      triggerHaptic('medium')
+      setPhotoZoom(z => (z === 1 ? 2 : 1))
+      lastPhotoTapTimeRef.current = 0
+    } else {
+      lastPhotoTapTimeRef.current = now
+    }
+  }
+
   function handlePhotoSwipeEnd() {
     if (photoZoom > 1) return
     const diffX = touchStartXRef.current - touchEndXRef.current
     const diffY = touchStartYRef.current - touchEndYRef.current
     if (Math.abs(diffX) > 35 && Math.abs(diffX) > Math.abs(diffY)) {
+      triggerHaptic('light')
       if (diffX > 0) {
         nextPhoto()
       } else {
@@ -2249,6 +2326,7 @@ export default function App() {
     const diffX = touchStartXRef.current - touchEndXRef.current
     const diffY = touchStartYRef.current - touchEndYRef.current
     if (Math.abs(diffX) > 35 && Math.abs(diffX) > Math.abs(diffY)) {
+      triggerHaptic('light')
       if (diffX > 0) {
         playNext()
       } else {
@@ -3630,104 +3708,42 @@ export default function App() {
   }
 
   // =========================================================================
-  // 4B. VR Streaming Showcase Page (Image 3 Mockup)
-  // Shown when the user clicks on ANY album tab or "Explore memories"
-  // Features auto-playing video cover, floating navigation arrows, Play and Download
-  // Strictly branded with VR (NO NETFLIX NAME)
+  // 4B. Moments Timeline View (Apple/Android Immersive Media Gallery)
+  // Renders the chronological photo/video stream with filters, selection mode,
+  // month headers, highlight cards, and date scrubber.
   // =========================================================================
-  if (activeAlbumView) {
+  function renderMomentsTimeline(targetAlbum = null) {
     return (
-      <div className="cinema-page has-bottom-nav" style={moodStyle}>
-        {/* Streaming Header */}
-        <header className="cinema-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '18px' }}>
-            <button
-              className="outline-btn compact"
-              onClick={() => setActiveAlbumView(null)}
-              title="Return to albums home"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-            >
-              <ArrowLeft size={16}/> <span>Back to albums</span>
-            </button>
-
-            {/* Strictly VR Branding (No Netflix) */}
-            <span className="cinema-logo" title="VR Universe">
-              VR
-            </span>
-
-            <nav className="cinema-nav-links">
+      <div className="moments-timeline-wrapper">
+        {targetAlbum && (
+          <div className="album-detail-banner" style={{ maxWidth: '900px', margin: '0 auto 16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
               <button
-                className={activeAlbumView.id === 'all' ? 'active' : ''}
-                onClick={() => { setActiveAlbumView({ id: 'all', name: 'All memories' }); setFeaturedIndex(0); }}
+                type="button"
+                className="outline-btn compact"
+                onClick={() => {
+                  triggerHaptic('light')
+                  setActiveAlbumView(null)
+                }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
-                All
+                <ArrowLeft size={16}/> <span>Back to Chapters</span>
               </button>
-              {albums.map(a => (
-                <button
-                  key={a.id}
-                  className={activeAlbumView.id === a.id ? 'active' : ''}
-                  onClick={() => { setActiveAlbumView(a); setFeaturedIndex(0); }}
-                >
-                  {a.name}
-                </button>
-              ))}
-            </nav>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <button className="icon-btn" onClick={() => fileRef.current?.click()} title="Upload photos / videos">
-              <Upload size={16}/>
-            </button>
-            <button className="icon-btn" onClick={() => setShowInvite(true)} title="Invite partner">
-              <Users size={16}/>
-            </button>
-            <button className="icon-btn" onClick={signOut} aria-label="Sign out" title="Sign out">
-              <LogOut size={16}/>
-            </button>
-          </div>
-        </header>
-
-        <main style={{ paddingTop: '74px' }}>
-          {/* Notice Alert */}
-          {(notice || error) && (
-            <div style={{ maxWidth: '900px', margin: '15px auto', padding: '0 16px' }}>
-              <div className={`notice ${error ? 'error' : ''}`}>
-                <span>{error || notice}</span>
-                <button onClick={() => { setNotice(''); setError('') }} aria-label="Dismiss"><X size={15}/></button>
-              </div>
-            </div>
-          )}
-
-          {/* Cloud Sync Progress Banner */}
-          {cloudSyncProgress && cloudSyncProgress.active && (
-            <div style={{
-              maxWidth: '900px',
-              margin: '0 auto 16px',
-              padding: '14px 18px',
-              borderRadius: '16px',
-              background: 'linear-gradient(135deg, rgba(255, 77, 109, 0.22), rgba(196, 164, 255, 0.22))',
-              border: '1px solid rgba(255, 77, 109, 0.35)',
-              boxShadow: '0 8px 30px rgba(0,0,0,0.5)'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600 }}>
-                  <Cloud size={16} style={{ color: 'var(--accent)' }} />
-                  <span>Syncing memories to private cloud...</span>
-                </div>
-                <span style={{ fontSize: '13px', fontWeight: 700, color: '#ff4d6d' }}>
-                  {cloudSyncProgress.current} / {cloudSyncProgress.total} ({cloudSyncProgress.percent}%)
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '20px' }}>{targetAlbum.emoji || '♡'}</span>
+                <strong style={{ fontSize: '16px', color: '#fff' }}>{targetAlbum.name}</strong>
+                <span style={{ fontSize: '12px', color: 'var(--muted)', background: 'rgba(255,255,255,0.08)', padding: '2px 8px', borderRadius: '999px' }}>
+                  {albumBaseMemories.length} {albumBaseMemories.length === 1 ? 'moment' : 'moments'}
                 </span>
               </div>
-              <div style={{ height: '6px', borderRadius: '999px', background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
-                <div style={{ height: '100%', width: `${cloudSyncProgress.percent}%`, background: 'linear-gradient(90deg, #ff4d6d, #c4a4ff)', transition: 'width 0.25s ease' }} />
-              </div>
-              <p style={{ margin: '8px 0 0', fontSize: '11px', color: 'rgba(255,255,255,0.75)' }}>
-                Please keep this screen open while photos & videos sync to cloud!
-              </p>
+              <button className="primary-btn compact" onClick={() => { triggerHaptic('medium'); fileRef.current?.click(); }}>
+                <Plus size={14}/> Add Episode
+              </button>
             </div>
-          )}
+          </div>
+        )}
 
-          <div className="album-timeline-container">
+        <div className="album-timeline-container">
             {/* Header controls: Filter pills & Select / Add buttons */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
               <div className="media-filter-pills" style={{ margin: 0, padding: 0 }}>
@@ -3978,23 +3994,15 @@ export default function App() {
                   </button>
                   {idx < timelineYears.length - 1 && (
                     <div className="year-scrubber-dots">
-                      <span>??</span>
-                      <span>??</span>
-                      <span>??</span>
+                      <span>•</span>
+                      <span>•</span>
+                      <span>•</span>
                     </div>
                   )}
                 </React.Fragment>
               ))}
             </div>
           )}
-
-          <input ref={fileRef} type="file" accept="image/*,video/*" multiple hidden onChange={uploadFiles}/>
-
-        <footer className="footer" style={{ maxWidth: "900px", margin: "0 auto", padding: "25px 16px" }}>
-          <span>our little universe <Heart size={12} fill="currentColor"/></span>
-          <span><ShieldCheck size={12}/> Locked with love · Shared between two accounts</span>
-        </footer>
-      </main>
 
         {/* Fullscreen Cinema Video Player Modal & Photo Lightbox */}
         {/* Floating Action Bar when selecting unwanted items to delete */}
@@ -4066,10 +4074,6 @@ export default function App() {
             </div>
           </div>
         )}
-        {renderCinemaPlayer()}
-        {renderPhotoViewer()}
-        {renderModals()}
-        {renderBottomNav()}
       </div>
     )
   }
@@ -4271,51 +4275,28 @@ export default function App() {
           </div>
         )}
 
-        {/* Tab 1: Home View (Image 1 components only) */}
+        {/* Tab 1: Home Dashboard */}
         {activeTab === 'home' && renderHomeTab()}
 
-        {/* Tab 2: Albums View (Image 2 components only) */}
+        {/* Tab 2: Moments Stream (Full Chronological Photo & Video Gallery) */}
+        {activeTab === 'moments' && renderMomentsTimeline(null)}
+
+        {/* Tab 3: Albums & Chapters */}
         {activeTab === 'albums' && renderAlbumsTab()}
 
-        {/* Tab: Private One-to-One Chat */}
-        {activeTab === 'chat' && (
-          <ChatView
-            spaceId={space?.id || DEFAULT_SPACE.id}
-            currentUser={session?.user || { phone: '9652466818' }}
-            partner={partnerUser}
-            messages={chatMessages}
-            onSendMessage={handleSendMessage}
-            onSendPhoto={handleSendPhotoMessage}
-            onRetryMessage={handleRetryMessage}
-            onStartVoiceCall={handleStartVoiceCall}
-            onStartVideoCall={handleStartVideoCall}
-            onToggleReaction={handleToggleChatReaction}
-            isPartnerTyping={isPartnerTyping}
-            onTyping={handleSendTyping}
-            onLoadEarlier={handleLoadEarlierMessages}
-            hasMoreEarlier={hasMoreEarlier}
-          />
-        )}
+        {/* Tab 4: Together Hub (Chat, Calls, Dates & Milestones, Love Notes) */}
+        {(activeTab === 'together' || activeTab === 'chat' || activeTab === 'dates' || activeTab === 'notes') && renderTogetherTab()}
 
-        {/* Tab 4: Special Dates & Milestones View */}
-        {activeTab === 'dates' && (
-          <SpecialDatesView
-            spaceId={space?.id || DEFAULT_SPACE.id}
-            currentUser={session?.user || { phone: '9652466818' }}
-            isOwner={true}
-          />
-        )}
+        {/* Tab 5: Profile & Settings */}
+        {(activeTab === 'profile' || activeTab === 'account') && renderAccountTab()}
 
-        {/* Tab 5: Your Account View (User name, profile image, mobile security & password) */}
-        {activeTab === 'account' && renderAccountTab()}
+        <input ref={fileRef} type="file" accept="image/*,video/*" multiple hidden onChange={uploadFiles}/>
 
-                <input ref={fileRef} type="file" accept="image/*,video/*" multiple hidden onChange={uploadFiles}/>
-
-          <footer className="footer" style={{ maxWidth: '900px', margin: '0 auto', padding: '25px 16px' }}>
-            <span>VR ?? Our Private Universe <Heart size={12} fill="currentColor"/></span>
-            <span><ShieldCheck size={12}/> Locked with love ?? Shared between two accounts</span>
-          </footer>
-        </main>
+        <footer className="footer" style={{ maxWidth: '900px', margin: '0 auto', padding: '25px 16px' }}>
+          <span>VR ♡ Our Private Universe <Heart size={12} fill="currentColor"/></span>
+          <span><ShieldCheck size={12}/> Locked with love · Shared between two accounts</span>
+        </footer>
+      </main>
 
       {/* Fullscreen Cinema Player Modal & Dedicated Photo Lightbox */}
       {renderCinemaPlayer()}
@@ -4338,96 +4319,200 @@ export default function App() {
   )
 
   // =========================================================================
-  // Helper: Bottom Navigation Bar (Home, Albums, Chat, Love Notes, Dates, Account)
+  // Helper: Together Hub (Private One-to-One Chat, Calls, Dates & Love Notes)
+  // =========================================================================
+  function renderTogetherTab() {
+    return (
+      <div className="together-page-container" style={{ maxWidth: '900px', margin: '0 auto' }}>
+        {/* Apple-style Floating Segmented Control */}
+        <div className="together-segmented-control" role="tablist">
+          <button
+            type="button"
+            className={`together-seg-item ${togetherSubTab === 'chat' ? 'active' : ''}`}
+            onClick={() => {
+              triggerHaptic('light')
+              setTogetherSubTab('chat')
+              setUnreadChatCount(0)
+            }}
+            role="tab"
+            aria-selected={togetherSubTab === 'chat'}
+          >
+            <MessageSquare size={15}/>
+            <span>Chat & Calls</span>
+            {unreadChatCount > 0 && <span className="together-badge">{unreadChatCount}</span>}
+          </button>
+          <button
+            type="button"
+            className={`together-seg-item ${togetherSubTab === 'dates' ? 'active' : ''}`}
+            onClick={() => {
+              triggerHaptic('light')
+              setTogetherSubTab('dates')
+            }}
+            role="tab"
+            aria-selected={togetherSubTab === 'dates'}
+          >
+            <Calendar size={15}/>
+            <span>Milestones</span>
+          </button>
+          <button
+            type="button"
+            className={`together-seg-item ${togetherSubTab === 'notes' ? 'active' : ''}`}
+            onClick={() => {
+              triggerHaptic('light')
+              setTogetherSubTab('notes')
+            }}
+            role="tab"
+            aria-selected={togetherSubTab === 'notes'}
+          >
+            <Heart size={15}/>
+            <span>Love Notes</span>
+          </button>
+        </div>
+
+        {togetherSubTab === 'chat' && (
+          <ChatView
+            spaceId={space?.id || DEFAULT_SPACE.id}
+            currentUser={session?.user || { phone: '9652466818' }}
+            partner={partnerUser}
+            messages={chatMessages}
+            onSendMessage={handleSendMessage}
+            onSendPhoto={handleSendPhotoMessage}
+            onRetryMessage={handleRetryMessage}
+            onStartVoiceCall={handleStartVoiceCall}
+            onStartVideoCall={handleStartVideoCall}
+            onToggleReaction={handleToggleChatReaction}
+            isPartnerTyping={isPartnerTyping}
+            onTyping={handleSendTyping}
+            onLoadEarlier={handleLoadEarlierMessages}
+            hasMoreEarlier={hasMoreEarlier}
+          />
+        )}
+
+        {togetherSubTab === 'dates' && (
+          <SpecialDatesView
+            spaceId={space?.id || DEFAULT_SPACE.id}
+            currentUser={session?.user || { phone: '9652466818' }}
+            isOwner={true}
+          />
+        )}
+
+        {togetherSubTab === 'notes' && (
+          <LoveNotesView
+            spaceId={space?.id || DEFAULT_SPACE.id}
+            currentUser={session?.user || { phone: '9652466818' }}
+            isOwner={true}
+          />
+        )}
+      </div>
+    )
+  }
+
+  // =========================================================================
+  // Helper: Floating Animated Bottom Navigation Bar (Home, Moments, Albums, Together, Profile)
   // =========================================================================
   function renderBottomNav() {
+    const isTogetherActive = activeTab === 'together' || activeTab === 'chat' || activeTab === 'dates' || activeTab === 'notes'
+    const isProfileActive = activeTab === 'profile' || activeTab === 'account'
+
     return (
-      <nav className="bottom-nav-bar" aria-label="Bottom Navigation">
+      <nav className="bottom-nav-bar floating-nav" aria-label="Bottom Navigation">
+        {/* 1. Home */}
         <button
           type="button"
           className={`bottom-nav-item ${activeTab === 'home' && !activeAlbumView ? 'active' : ''}`}
           onClick={() => {
+            triggerHaptic('light')
             setActiveAlbumView(null)
             setActiveTab('home')
             window.scrollTo({ top: 0, behavior: 'smooth' })
           }}
-          title="Home"
+          title="Home Dashboard"
         >
-          <span className="bottom-nav-icon"><Home size={19}/></span>
+          <span className="bottom-nav-icon"><Home size={20}/></span>
           <span className="bottom-nav-label">Home</span>
           {activeTab === 'home' && !activeAlbumView && <span className="bottom-nav-pip"/>}
         </button>
 
+        {/* 2. Moments */}
+        <button
+          type="button"
+          className={`bottom-nav-item ${activeTab === 'moments' && !activeAlbumView ? 'active' : ''}`}
+          onClick={() => {
+            triggerHaptic('light')
+            setActiveAlbumView(null)
+            setActiveTab('moments')
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+          }}
+          title="Moments Stream"
+        >
+          <span className="bottom-nav-icon"><Images size={20}/></span>
+          <span className="bottom-nav-label">Moments</span>
+          {activeTab === 'moments' && !activeAlbumView && <span className="bottom-nav-pip"/>}
+        </button>
+
+        {/* 3. Albums */}
         <button
           type="button"
           className={`bottom-nav-item ${(activeTab === 'albums' || activeAlbumView) ? 'active' : ''}`}
           onClick={() => {
+            triggerHaptic('light')
             setActiveAlbumView(null)
             setActiveTab('albums')
             window.scrollTo({ top: 0, behavior: 'smooth' })
           }}
-          title="Albums"
+          title="Chapters of Us"
         >
-          <span className="bottom-nav-icon"><Images size={19}/></span>
+          <span className="bottom-nav-icon"><FolderHeart size={20}/></span>
           <span className="bottom-nav-label">Albums</span>
           {(activeTab === 'albums' || activeAlbumView) && <span className="bottom-nav-pip"/>}
         </button>
 
+        {/* 4. Together */}
         <button
           type="button"
-          className={`bottom-nav-item ${activeTab === 'chat' && !activeAlbumView ? 'active' : ''}`}
+          className={`bottom-nav-item ${isTogetherActive && !activeAlbumView ? 'active' : ''}`}
           onClick={() => {
+            triggerHaptic('light')
             setActiveAlbumView(null)
-            setActiveTab('chat')
-            setUnreadChatCount(0)
+            setActiveTab('together')
+            if (togetherSubTab === 'chat') setUnreadChatCount(0)
             window.scrollTo({ top: 0, behavior: 'smooth' })
           }}
-          title="Private Chat"
+          title="Together Hub"
         >
-          <span className="bottom-nav-icon"><MessageSquare size={19}/></span>
-          <span className="bottom-nav-label">Chat</span>
-          {unreadChatCount > 0 && <span className="bottom-nav-pip" style={{ background: '#ff4d6d' }}/>}
-          {activeTab === 'chat' && !activeAlbumView && <span className="bottom-nav-pip"/>}
+          <span className="bottom-nav-icon" style={{ position: 'relative' }}>
+            <Heart size={20}/>
+            {unreadChatCount > 0 && <span className="bottom-nav-badge">{unreadChatCount}</span>}
+          </span>
+          <span className="bottom-nav-label">Together</span>
+          {isTogetherActive && !activeAlbumView && <span className="bottom-nav-pip"/>}
         </button>
 
+        {/* 5. Profile */}
         <button
           type="button"
-          className={`bottom-nav-item ${activeTab === 'dates' && !activeAlbumView ? 'active' : ''}`}
+          className={`bottom-nav-item ${isProfileActive && !activeAlbumView ? 'active' : ''}`}
           onClick={() => {
+            triggerHaptic('light')
             setActiveAlbumView(null)
-            setActiveTab('dates')
+            setActiveTab('profile')
             window.scrollTo({ top: 0, behavior: 'smooth' })
           }}
-          title="Dates & Milestones"
-        >
-          <span className="bottom-nav-icon"><Calendar size={19}/></span>
-          <span className="bottom-nav-label">Dates</span>
-          {activeTab === 'dates' && !activeAlbumView && <span className="bottom-nav-pip"/>}
-        </button>
-
-        <button
-          type="button"
-          className={`bottom-nav-item ${activeTab === 'account' && !activeAlbumView ? 'active' : ''}`}
-          onClick={() => {
-            setActiveAlbumView(null)
-            setActiveTab('account')
-            window.scrollTo({ top: 0, behavior: 'smooth' })
-          }}
-          title="Your Account"
+          title="Your Account & Space"
         >
           <span className="bottom-nav-icon">
             {userAvatar ? (
               <img
                 src={userAvatar}
                 alt="Account"
-                style={{ width: 20, height: 20, borderRadius: '50%', objectFit: 'cover', border: '1.5px solid currentColor' }}
+                style={{ width: 22, height: 22, borderRadius: '50%', objectFit: 'cover', border: '1.5px solid currentColor' }}
               />
             ) : (
-              <User size={19}/>
+              <User size={20}/>
             )}
           </span>
-          <span className="bottom-nav-label">Account</span>
-          {activeTab === 'account' && !activeAlbumView && <span className="bottom-nav-pip"/>}
+          <span className="bottom-nav-label">Profile</span>
+          {isProfileActive && !activeAlbumView && <span className="bottom-nav-pip"/>}
         </button>
       </nav>
     )
@@ -4484,18 +4569,19 @@ export default function App() {
             </h1>
   
             <div className="hero-actions">
-              <button className="primary-btn" onClick={() => fileRef.current?.click()} disabled={uploadBusy}>
+              <button className="primary-btn" onClick={() => { triggerHaptic('medium'); fileRef.current?.click(); }} disabled={uploadBusy}>
                 {uploadBusy ? <span className="spinner"/> : <Plus size={16}/>} Add memories
               </button>
               <button
                 className="outline-btn"
                 onClick={() => {
+                  triggerHaptic('light')
                   setActiveAlbumView(null)
-                  setActiveTab('albums')
+                  setActiveTab('moments')
                   window.scrollTo({ top: 0, behavior: 'smooth' })
                 }}
               >
-                Explore memories <ArrowRight size={15}/>
+                Explore moments <ArrowRight size={15}/>
               </button>
             </div>
             <div className="hero-trust">
@@ -4530,6 +4616,7 @@ export default function App() {
               className="plate-shuffle-btn"
               onClick={(e) => {
                 e.stopPropagation()
+                triggerHaptic('light')
                 rollRandomMemory()
               }}
               title="Roll another random memory"
@@ -4560,6 +4647,81 @@ export default function App() {
             </div>
           </div>
         </section>
+
+        {/* Space Memory Stats Strip */}
+        <div className="home-stats-strip" style={{ maxWidth: '900px', margin: '20px auto 24px' }}>
+          <div className="home-stat-item">
+            <span className="home-stat-num">{memories.length}</span>
+            <span className="home-stat-label">Moments</span>
+          </div>
+          <div className="home-stat-divider" />
+          <div className="home-stat-item">
+            <span className="home-stat-num">{photosCount}</span>
+            <span className="home-stat-label">Photos</span>
+          </div>
+          <div className="home-stat-divider" />
+          <div className="home-stat-item">
+            <span className="home-stat-num">{videosCount}</span>
+            <span className="home-stat-label">Videos</span>
+          </div>
+          <div className="home-stat-divider" />
+          <div className="home-stat-item">
+            <span className="home-stat-num">{albums.length}</span>
+            <span className="home-stat-label">Chapters</span>
+          </div>
+        </div>
+
+        {/* Recent Moments Horizontal Reel */}
+        {memories.length > 0 && (
+          <section className="home-recent-section" style={{ maxWidth: '900px', margin: '20px auto 16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Sparkles size={16} style={{ color: 'var(--accent)' }} />
+                <span style={{ fontSize: '15px', fontWeight: 700, letterSpacing: '0.3px', color: '#fff' }}>Recent Moments</span>
+              </div>
+              <button
+                className="text-btn"
+                onClick={() => {
+                  triggerHaptic('light')
+                  setActiveAlbumView(null)
+                  setActiveTab('moments')
+                  window.scrollTo({ top: 0, behavior: 'smooth' })
+                }}
+                style={{ color: 'var(--accent)', fontSize: '12px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}
+              >
+                See all ({memories.length}) <ChevronRight size={14}/>
+              </button>
+            </div>
+
+            <div className="home-recent-rail">
+              {memories.slice(0, 10).map((m, idx) => (
+                <div
+                  key={m.id}
+                  className="home-recent-card"
+                  onClick={() => {
+                    triggerHaptic('light')
+                    if (m.media_type === 'video') handlePlayMedia(idx)
+                    else handleViewPhoto(idx)
+                  }}
+                  title={m.title || m.file_name}
+                >
+                  <div className="home-recent-thumb-wrap">
+                    {m.media_type === 'video' ? (
+                      <>
+                        <video src={m.signedUrl} preload="metadata" muted playsInline className="home-recent-thumb" />
+                        <div className="home-recent-play-badge"><Play size={10} fill="#fff" color="#fff"/></div>
+                      </>
+                    ) : (
+                      <img src={m.signedUrl} alt={m.title || m.file_name} loading="lazy" decoding="async" className="home-recent-thumb" />
+                    )}
+                  </div>
+                  <span className="home-recent-name">{m.title || m.file_name || 'Moment'}</span>
+                  <span className="home-recent-date">{formatDate(m.captured_at || m.created_at)}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </>
     )
   }
@@ -4568,6 +4730,10 @@ export default function App() {
   // Helper: Albums Tab Screen (Image 2 ONLY: Chapters of Us + Upload Banner)
   // =========================================================================
   function renderAlbumsTab() {
+    if (activeAlbumView) {
+      return renderMomentsTimeline(activeAlbumView)
+    }
+
     return (
       <>
         <section className="section-block">
@@ -4583,6 +4749,7 @@ export default function App() {
                   type="button"
                   className="outline-btn compact"
                   onClick={async () => {
+                    triggerHaptic('light')
                     setNotice('Refreshing memories from private cloud...')
                     await loadWorkspace()
                     setNotice('✨ Cloud memories refreshed!')
@@ -4593,20 +4760,21 @@ export default function App() {
                   <RefreshCw size={14}/> <span>Refresh Cloud</span>
                 </button>
               )}
-              <button className="outline-btn" onClick={() => setShowNewAlbum(true)}>
+              <button className="outline-btn" onClick={() => { triggerHaptic('light'); setShowNewAlbum(true); }}>
                 <Plus size={15}/> New album
               </button>
             </div>
           </div>
 
-          {/* Album Cards Grid: Tapping any card opens the VR Streaming Showcase */}
+          {/* Album Cards Grid: Tapping any card opens the chapter's memories */}
           <div className="album-grid">
             {/* "All memories" Card */}
             <button
               className="album-card"
               onClick={() => {
-                setActiveAlbumView({ id: 'all', name: 'All memories' })
-                setFeaturedIndex(0)
+                triggerHaptic('light')
+                setActiveAlbumView(null)
+                setActiveTab('moments')
                 window.scrollTo({ top: 0, behavior: 'smooth' })
               }}
               title="View all memories across all chapters"
@@ -4626,6 +4794,7 @@ export default function App() {
                   key={alb.id}
                   className="album-card"
                   onClick={() => {
+                    triggerHaptic('light')
                     setActiveAlbumView(alb)
                     setFeaturedIndex(0)
                     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -5459,7 +5628,7 @@ export default function App() {
           onTouchEnd={handlePhotoSwipeEnd}
         >
           {/* Previous Photo Arrow */}
-          <button className="photo-nav-arrow left" onClick={prevPhoto} title="Previous photo (‹)">
+          <button className="photo-nav-arrow left" onClick={() => { triggerHaptic('light'); prevPhoto(); }} title="Previous photo (‹)">
             <ChevronLeft size={30}/>
           </button>
 
@@ -5478,14 +5647,15 @@ export default function App() {
               }}
               style={{
                 transform: `scale(${photoZoom})`,
-                cursor: photoZoom > 1 ? 'zoom-out' : 'zoom-in'
+                cursor: photoZoom > 1 ? 'zoom-out' : 'zoom-in',
+                transition: 'transform 0.25s cubic-bezier(0.16, 1, 0.3, 1)'
               }}
-              onClick={() => setPhotoZoom(z => z === 1 ? 1.5 : 1)}
+              onClick={handlePhotoDoubleTap}
             />
           </div>
 
           {/* Next Photo Arrow */}
-          <button className="photo-nav-arrow right" onClick={nextPhoto} title="Next photo (›)">
+          <button className="photo-nav-arrow right" onClick={() => { triggerHaptic('light'); nextPhoto(); }} title="Next photo (›)">
             <ChevronRight size={30}/>
           </button>
         </div>

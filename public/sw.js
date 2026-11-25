@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v46 - Strict Space Isolation & Multi-Account Privacy)
-const CACHE_NAME = 'our-universe-offline-v46'
+// Service Worker for Our Little Universe PWA (v47 - Apple + Android Polish)
+const CACHE_NAME = 'our-universe-offline-v47'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v1'
 
@@ -16,13 +16,13 @@ const PRECACHE_ASSETS = [
   '/favicon.png',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-Bj9wiqEy.js',
-  '/assets/vendor-react-DESIqS86.js',
+  '/assets/index-BL4VPZqt.js',
+  '/assets/vendor-react-DqW5zjIf.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
-  '/assets/vendor-icons-D553TNS0.js',
-  '/assets/partnerSync-C30Knpzn.js',
-  '/assets/bundler-BvTY7kg0.js',
-  '/assets/index-w8XLEXzN.css'
+  '/assets/vendor-icons-BdOoYOTd.js',
+  '/assets/partnerSync-DtONes7Z.js',
+  '/assets/bundler-DSG6IAZ7.js',
+  '/assets/index-BOO6t5-Q.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately
