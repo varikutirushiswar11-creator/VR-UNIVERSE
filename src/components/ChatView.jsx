@@ -1,0 +1,421 @@
+import React, { useState, useEffect, useRef } from 'react'
+import {
+  Send, Image as ImageIcon, Phone, Video, Heart, Check,
+  Clock, Sparkles, Smile, X, PhoneCall, PhoneIncoming, PhoneMissed,
+  ArrowDown, Loader2, AlertCircle
+} from 'lucide-react'
+
+const QUICK_EMOJIS = ['❤️', '🥰', '✨', '💋', '🌹', '🥺', '🔥', '💕']
+
+export function ChatView({
+  spaceId,
+  currentUser,
+  partner,
+  messages = [],
+  onSendMessage,
+  onSendPhoto,
+  onRetryMessage,
+  onStartVoiceCall,
+  onStartVideoCall,
+  onToggleReaction,
+  isPartnerTyping = false,
+  onTyping,
+  onLoadEarlier,
+  hasMoreEarlier = false
+}) {
+  const [inputText, setInputText] = useState('')
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false)
+  const [selectedPhotoPreview, setSelectedPhotoPreview] = useState(null)
+  const [sendingMedia, setSendingMedia] = useState(false)
+  const [activeMediaLightbox, setActiveMediaLightbox] = useState(null)
+
+  const messagesEndRef = useRef(null)
+  const fileInputRef = useRef(null)
+  const chatScrollContainerRef = useRef(null)
+
+  const partnerName = partner?.name || 'My Love'
+  const partnerPhone = partner?.phone || ''
+
+  // Scroll to bottom on mount and when new messages arrive
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages.length, isPartnerTyping])
+
+  function handleInputChange(e) {
+    setInputText(e.target.value)
+    if (onTyping) onTyping()
+  }
+
+  function handleSend(e) {
+    if (e) e.preventDefault()
+    if (!inputText.trim()) return
+
+    onSendMessage({ content: inputText.trim() })
+    setInputText('')
+    setShowEmojiPicker(false)
+  }
+
+  function handleKeyDown(e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      handleSend()
+    }
+  }
+
+  async function handleFileSelected(e) {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setSendingMedia(true)
+    try {
+      await onSendPhoto(file)
+    } finally {
+      setSendingMedia(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  function formatMessageTime(isoString) {
+    if (!isoString) return ''
+    try {
+      const dt = new Date(isoString)
+      return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    } catch {
+      return ''
+    }
+  }
+
+  function formatMessageDateHeader(isoString) {
+    if (!isoString) return ''
+    try {
+      const dt = new Date(isoString)
+      const now = new Date()
+      const isToday = dt.toDateString() === now.toDateString()
+      if (isToday) return 'Today'
+
+      const yesterday = new Date(now)
+      yesterday.setDate(now.getDate() - 1)
+      if (dt.toDateString() === yesterday.toDateString()) return 'Yesterday'
+
+      return dt.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
+    } catch {
+      return ''
+    }
+  }
+
+  return (
+    <div className="chat-view-container">
+      {/* 1. Romantic Chat Header */}
+      <div className="chat-header">
+        <div className="chat-header-user">
+          <div className="chat-avatar-wrapper">
+            <div className="chat-avatar-circle">
+              {partnerName.slice(0, 2).toUpperCase()}
+            </div>
+            <span className="chat-online-dot" title="Online in our universe" />
+          </div>
+
+          <div className="chat-user-info">
+            <h2 className="chat-user-name">{partnerName}</h2>
+            <span className="chat-user-status">
+              {isPartnerTyping ? (
+                <span className="typing-status">typing... ♡</span>
+              ) : (
+                partnerPhone || 'Our Private Space'
+              )}
+            </span>
+          </div>
+        </div>
+
+        {/* Call Buttons in Top Header */}
+        <div className="chat-header-actions">
+          <button
+            className="chat-call-btn voice"
+            onClick={onStartVoiceCall}
+            title="Start Voice Call"
+            type="button"
+          >
+            <Phone size={17} />
+          </button>
+
+          <button
+            className="chat-call-btn video"
+            onClick={onStartVideoCall}
+            title="Start Video Call"
+            type="button"
+          >
+            <Video size={17} />
+          </button>
+        </div>
+      </div>
+
+      {/* 2. Messages List */}
+      <div className="chat-messages-scroll" ref={chatScrollContainerRef}>
+        {hasMoreEarlier && (
+          <div className="load-earlier-wrapper">
+            <button className="load-earlier-btn" onClick={onLoadEarlier} type="button">
+              <Clock size={13} /> Load earlier memories
+            </button>
+          </div>
+        )}
+
+        {messages.length === 0 ? (
+          <div className="chat-empty-state">
+            <div className="chat-empty-heart">
+              <Heart size={36} fill="rgba(255, 105, 180, 0.4)" color="#ff6584" />
+            </div>
+            <h3>Our Private Conversation</h3>
+            <p>Every word, photo, and voice call stays locked in our two-person universe.</p>
+            <div className="chat-starter-pills">
+              <button onClick={() => setInputText('I love you so much ❤️')} type="button">
+                "I love you so much ❤️"
+              </button>
+              <button onClick={() => setInputText('Thinking about you right now ✨')} type="button">
+                "Thinking about you right now ✨"
+              </button>
+            </div>
+          </div>
+        ) : (
+          messages.map((msg, index) => {
+            const isMe = msg.sender_phone === currentUser?.phone
+            const prevMsg = messages[index - 1]
+            const showDateHeader =
+              !prevMsg ||
+              new Date(msg.created_at).toDateString() !== new Date(prevMsg.created_at).toDateString()
+
+            const isCallEvent = msg.media_type === 'call_event'
+            const isImage = msg.media_type === 'image' && msg.media_url
+
+            return (
+              <React.Fragment key={msg.id || msg.client_id || index}>
+                {showDateHeader && (
+                  <div className="chat-date-divider">
+                    <span>{formatMessageDateHeader(msg.created_at)}</span>
+                  </div>
+                )}
+
+                {/* Call Event Bubble */}
+                {isCallEvent ? (
+                  <div className={`chat-call-card-row ${isMe ? 'me' : 'partner'}`}>
+                    <div className="chat-call-event-card">
+                      <div className="call-event-icon">
+                        {msg.content?.includes('Missed') ? (
+                          <PhoneMissed size={16} color="#ff6584" />
+                        ) : (
+                          <PhoneCall size={16} color="#a8f0be" />
+                        )}
+                      </div>
+                      <div className="call-event-text">
+                        <strong>{msg.content}</strong>
+                        <small>{formatMessageTime(msg.created_at)}</small>
+                      </div>
+                      {msg.content?.includes('Missed') && (
+                        <button
+                          className="call-back-btn"
+                          onClick={msg.call_type === 'video' ? onStartVideoCall : onStartVoiceCall}
+                          type="button"
+                        >
+                          Call Back
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  /* Standard Chat Bubble */
+                  <div className={`chat-bubble-row ${isMe ? 'me' : 'partner'}`}>
+                    <div className={`chat-bubble ${isMe ? 'bubble-me' : 'bubble-partner'}`}>
+                      {/* Photo Attachment */}
+                      {isImage && (
+                        <div
+                          className="chat-bubble-photo-wrapper"
+                          onClick={() => setActiveMediaLightbox(msg.media_url)}
+                        >
+                          <img
+                            src={msg.media_url}
+                            alt="Attachment"
+                            loading="lazy"
+                            className="chat-bubble-photo"
+                          />
+                        </div>
+                      )}
+
+                      {/* Text Message Content */}
+                      {msg.content && (
+                        <div className="chat-bubble-text">{msg.content}</div>
+                      )}
+
+                      {/* Message Footer (Time + Status) */}
+                      <div className="chat-bubble-footer">
+                        <span className="chat-bubble-time">
+                          {formatMessageTime(msg.created_at)}
+                        </span>
+
+                        {isMe && (
+                          <span className={`chat-status-icon ${msg.status}`}>
+                            {msg.status === 'sending' && <Clock size={11} className="animate-spin" />}
+                            {msg.status === 'sent' && <Check size={12} />}
+                            {msg.status === 'delivered' && <Check size={12} />}
+                            {msg.status === 'read' && (
+                              <span className="read-checks" title="Read by partner">
+                                ✓✓
+                              </span>
+                            )}
+                            {msg.status === 'failed' && (
+                              <button
+                                type="button"
+                                className="chat-retry-pill"
+                                onClick={() => onRetryMessage && onRetryMessage(msg)}
+                                title="Sending failed. Click to retry"
+                                style={{
+                                  background: 'rgba(255, 77, 109, 0.2)',
+                                  border: '1px solid #ff4d6d',
+                                  color: '#ff8ba8',
+                                  fontSize: '10px',
+                                  padding: '2px 6px',
+                                  borderRadius: '8px',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '3px',
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                <AlertCircle size={10} color="#ff4d6d" /> Retry
+                              </button>
+                            )}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Reactions Pill Display */}
+                      {msg.reactions && Object.keys(msg.reactions).length > 0 && (
+                        <div className="chat-reactions-display">
+                          {Array.from(new Set(Object.values(msg.reactions))).map((emoji, eIdx) => (
+                            <span
+                              key={eIdx}
+                              className="chat-reaction-emoji"
+                              onClick={() => onToggleReaction(msg, emoji)}
+                            >
+                              {emoji}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Quick Reaction Button (heart) */}
+                    <button
+                      className="chat-quick-react-btn"
+                      onClick={() => onToggleReaction(msg, '❤️')}
+                      title="React with heart"
+                      type="button"
+                    >
+                      <Heart size={12} />
+                    </button>
+                  </div>
+                )}
+              </React.Fragment>
+            )
+          })
+        )}
+
+        {/* Live Typing Indicator */}
+        {isPartnerTyping && (
+          <div className="chat-typing-row">
+            <div className="chat-typing-bubble">
+              <span className="typing-dot" />
+              <span className="typing-dot" />
+              <span className="typing-dot" />
+              <span className="typing-text">{partnerName} is typing...</span>
+            </div>
+          </div>
+        )}
+
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* 3. Input Controls Bar */}
+      <div className="chat-input-container">
+        {/* Quick Emoji Bar (Toggled or inline) */}
+        {showEmojiPicker && (
+          <div className="chat-quick-emojis">
+            {QUICK_EMOJIS.map((emoji, idx) => (
+              <button
+                key={idx}
+                type="button"
+                className="quick-emoji-btn"
+                onClick={() => setInputText((prev) => prev + emoji)}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <form onSubmit={handleSend} className="chat-input-form">
+          {/* Photo Attachment Button */}
+          <button
+            type="button"
+            className="chat-icon-btn"
+            onClick={() => fileInputRef.current?.click()}
+            title="Send photo"
+            disabled={sendingMedia}
+          >
+            {sendingMedia ? <Loader2 size={18} className="animate-spin" /> : <ImageIcon size={19} />}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={handleFileSelected}
+          />
+
+          {/* Emoji Tray Toggle */}
+          <button
+            type="button"
+            className={`chat-icon-btn ${showEmojiPicker ? 'active' : ''}`}
+            onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+            title="Quick emojis"
+          >
+            <Smile size={19} />
+          </button>
+
+          {/* Message Text Input */}
+          <input
+            type="text"
+            className="chat-text-input"
+            value={inputText}
+            onChange={handleInputChange}
+            onKeyDown={handleKeyDown}
+            placeholder={`Message ${partnerName}... ♡`}
+            autoComplete="off"
+          />
+
+          {/* Send Button */}
+          <button
+            type="submit"
+            className="chat-send-btn"
+            disabled={!inputText.trim()}
+            title="Send message"
+          >
+            <Send size={16} />
+          </button>
+        </form>
+      </div>
+
+      {/* Lightbox for Fullscreen Attachment View */}
+      {activeMediaLightbox && (
+        <div className="chat-lightbox-backdrop" onClick={() => setActiveMediaLightbox(null)}>
+          <button
+            className="chat-lightbox-close"
+            onClick={() => setActiveMediaLightbox(null)}
+            type="button"
+          >
+            <X size={20} />
+          </button>
+          <img src={activeMediaLightbox} alt="Attachment fullscreen" className="chat-lightbox-img" />
+        </div>
+      )}
+    </div>
+  )
+}

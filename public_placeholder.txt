@@ -1,0 +1,1 @@
+Public app icons are generated as SVG files by the setup instructions below.
