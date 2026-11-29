@@ -126,8 +126,10 @@ export function findUserByIdentifier(users, identifier) {
 
   return users.find((u) => {
     if (!u) return false
-    const uEmail = String(u.email || '').trim().toLowerCase()
     const uPhone = String(u.phone || '').trim()
+    const uId = String(u.id || '').trim()
+    if (uPhone.startsWith('totp:') || uId.startsWith('totp_')) return false
+    const uEmail = String(u.email || '').trim().toLowerCase()
     if (clean.includes('@')) {
       return (uEmail && uEmail === lower) || uPhone.toLowerCase() === lower || resolveAccountKey(uPhone) === key
     }

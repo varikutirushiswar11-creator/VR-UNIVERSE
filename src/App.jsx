@@ -18,6 +18,14 @@ import {
   dispatchSupabaseEmailOtp,
   verifySupabaseEmailOtp
 } from './services/emailOtp.js'
+import {
+  generateTotpSecret,
+  verifyTotpToken,
+  buildOtpAuthUri,
+  generateTotpQrDataUrl,
+  saveTotpRecordToCloud,
+  fetchTotpRecordFromCloud
+} from './services/totp.js'
 import { saveOfflineMedia, getAllOfflineMedia, getPendingSyncMedia, updateSyncStatus, deleteOfflineMedia, updateOfflineMeta, getOfflineMedia } from './offlineStorage'
 import { downloadManager } from './services/downloadManager.js'
 import { DownloadProgressBanner } from './components/DownloadProgressBanner.jsx'
@@ -164,6 +172,7 @@ function deduplicateUsers(usersList) {
   const map = new Map()
   for (const u of usersList) {
     if (!u || !u.phone) continue
+    if (String(u.phone).startsWith('totp:') || String(u.id || '').startsWith('totp_')) continue
     const canon = getCanonicalPhone(u.phone)
     if (!canon) continue
     if (!map.has(canon)) {
@@ -178,12 +187,14 @@ function deduplicateUsers(usersList) {
       const chosenPass = hasRealPass ? u.password : (existingRealPass ? existing.password : (u.password || existing.password || 'password123'))
       const chosenName = (u.name && u.name !== 'VR') ? u.name : (existing.name || u.name || 'VR')
       const chosenEmail = u.email || existing.email
+      const chosenTotp = u.totp_secret || existing.totp_secret
       const chosenAvatar = u.profile_image || existing.profile_image
       const chosenInvite = existing.invite_code || u.invite_code || generateUniqueInviteCode(canon)
       map.set(canon, {
         ...existing,
         ...u,
         email: chosenEmail,
+        totp_secret: chosenTotp,
         password: chosenPass,
         name: chosenName,
         profile_image: chosenAvatar,
@@ -487,6 +498,14 @@ export default function App() {
   const [email, setEmail] = useState('')
   const [otp, setOtp] = useState('')
   const [pendingOtp, setPendingOtp] = useState('')
+  const [pendingTotpSecret, setPendingTotpSecret] = useState('')
+  const [totpQrUrl, setTotpQrUrl] = useState('')
+  const [showProfileTotpModal, setShowProfileTotpModal] = useState(false)
+  const [profileTotpSecret, setProfileTotpSecret] = useState('')
+  const [profileTotpQr, setProfileTotpQr] = useState('')
+  const [profileTotpCode, setProfileTotpCode] = useState('')
+  const [profileTotpErr, setProfileTotpErr] = useState('')
+  const [profileTotpBusy, setProfileTotpBusy] = useState(false)
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [authStep, setAuthStep] = useState('phone')
@@ -2602,6 +2621,35 @@ export default function App() {
     }
   }
 
+  async function resolveTotpForIdentifier(identifier) {
+    const clean = String(identifier || '').trim()
+    if (!clean) return null
+    const users = getSavedUsers()
+    const localMatched = findUserByIdentifier(users, clean)
+    if (localMatched?.totp_secret) {
+      return {
+        matchedUser: localMatched,
+        totpSecret: localMatched.totp_secret,
+        phone: localMatched.phone,
+        email: localMatched.email || (clean.includes('@') ? clean.toLowerCase() : '')
+      }
+    }
+
+    if (configured && supabase) {
+      const cloudTotp = await fetchTotpRecordFromCloud(supabase, clean)
+      if (cloudTotp?.totp_secret) {
+        return {
+          matchedUser: localMatched,
+          totpSecret: cloudTotp.totp_secret,
+          phone: localMatched?.phone || cloudTotp.phone,
+          email: localMatched?.email || cloudTotp.email || ''
+        }
+      }
+    }
+
+    return null
+  }
+
   async function dispatchEmailOtp(rawEmail, nextStep) {
     const { email: cleanEmail } = await dispatchSupabaseEmailOtp(supabase, rawEmail)
     setPendingOtp('')
@@ -2611,9 +2659,130 @@ export default function App() {
     return true
   }
 
-  async function confirmEmailOtp(rawEmail, cleanOtp) {
-    await verifySupabaseEmailOtp(supabase, rawEmail, cleanOtp)
-    return true
+  async function verifyAuthenticatorLogin(e) {
+    if (e?.preventDefault) e.preventDefault()
+    setAuthError(''); setAuthMessage('')
+    const cleanInput = (phone || email || '').trim()
+    const cleanOtp = otp.trim()
+    if (!cleanInput) {
+      setAuthError('Enter your registered mobile number or email.')
+      return
+    }
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setAuthError('Enter the 6-digit code from your Authenticator app.')
+      return
+    }
+    setAuthBusy(true)
+
+    try {
+      const record = await resolveTotpForIdentifier(cleanInput)
+      if (!record?.totpSecret) {
+        setAuthError('Authenticator OTP is not linked to this account yet. Sign in with Password first and link Authenticator in Profile, or use Email OTP.')
+        return
+      }
+      const isValid = await verifyTotpToken(record.totpSecret, cleanOtp)
+      if (!isValid) {
+        setAuthError('Invalid or expired 6-digit code. Wait for the next code in your Authenticator app and try again.')
+        return
+      }
+      await completeUserLogin(record.matchedUser || record.phone || cleanInput, record.email || '')
+      setAuthStep('done')
+    } catch (err) {
+      setAuthError(err?.message || 'Unable to verify Authenticator code.')
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  async function verifyResetAuthenticator(e) {
+    if (e?.preventDefault) e.preventDefault()
+    setAuthError(''); setAuthMessage('')
+    const cleanInput = (phone || email || '').trim()
+    const cleanOtp = otp.trim()
+    if (!cleanInput) {
+      setAuthError('Enter your registered mobile number or email.')
+      return
+    }
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setAuthError('Enter the 6-digit code from your Authenticator app.')
+      return
+    }
+    setAuthBusy(true)
+
+    try {
+      const record = await resolveTotpForIdentifier(cleanInput)
+      if (!record?.totpSecret) {
+        setAuthError('Authenticator OTP is not linked to this account yet. Use Email OTP recovery or link Authenticator in Profile after signing in.')
+        return
+      }
+      const isValid = await verifyTotpToken(record.totpSecret, cleanOtp)
+      if (!isValid) {
+        setAuthError('Invalid 6-digit Authenticator code. Check the current code in your app and try again.')
+        return
+      }
+      if (record.phone) setPhone(record.phone)
+      if (record.email) setEmail(record.email)
+      setOtp('')
+      setPassword('')
+      setConfirmPassword('')
+      setAuthStep('reset_password')
+      setAuthMessage('Authenticator verified! Set a new password below, or sign in directly.')
+    } catch (err) {
+      setAuthError(err?.message || 'Unable to verify Authenticator code.')
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  async function openProfileTotpSetup() {
+    setProfileTotpErr('')
+    setProfileTotpCode('')
+    const label = session?.user?.email || session?.user?.phone || 'Our Little Universe'
+    const secret = generateTotpSecret()
+    const uri = buildOtpAuthUri(label, secret)
+    const qr = await generateTotpQrDataUrl(uri)
+    setProfileTotpSecret(secret)
+    setProfileTotpQr(qr)
+    setShowProfileTotpModal(true)
+  }
+
+  async function confirmProfileTotpSetup(e) {
+    if (e?.preventDefault) e.preventDefault()
+    setProfileTotpErr('')
+    const cleanCode = profileTotpCode.trim()
+    if (!/^\d{6}$/.test(cleanCode)) {
+      setProfileTotpErr('Enter the 6-digit code shown in your Authenticator app.')
+      return
+    }
+    setProfileTotpBusy(true)
+    try {
+      const ok = await verifyTotpToken(profileTotpSecret, cleanCode)
+      if (!ok) {
+        setProfileTotpErr('Code did not match. Make sure your device clock is set to automatic and enter the current 6-digit code.')
+        return
+      }
+      const curUser = session?.user
+      if (!curUser) return
+      const updatedUser = { ...curUser, totp_secret: profileTotpSecret }
+      const users = getSavedUsers().map(u =>
+        getCanonicalPhone(u.phone) === getCanonicalPhone(curUser.phone)
+          ? { ...u, totp_secret: profileTotpSecret }
+          : u
+      )
+      localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
+      localStorage.setItem('our_universe_current_user', JSON.stringify({ user: updatedUser }))
+      setSession({ user: updatedUser })
+      if (configured && supabase) {
+        await saveTotpRecordToCloud(supabase, curUser.phone, profileTotpSecret, curUser.email || '')
+      }
+      setShowProfileTotpModal(false)
+      setProfileTotpCode('')
+      setNotice('✓ Authenticator App linked! Unlimited free 6-digit OTPs enabled.')
+    } catch (err) {
+      setProfileTotpErr(err?.message || 'Failed to save Authenticator setup.')
+    } finally {
+      setProfileTotpBusy(false)
+    }
   }
 
   async function startOtp(e, targetMode = 'login') {
@@ -2647,17 +2816,32 @@ export default function App() {
           } catch {}
         }
         if (existing) {
-          setAuthError('This mobile number or email is already registered! Switch to Sign In to log in with your password or reset via Email OTP.')
+          setAuthError('This mobile number or email is already registered! Switch to Sign In to log in.')
           return
         }
       } catch {}
 
       setEmail(rawEmail)
       setPhone(canonPhone)
-    } else {
-      setEmail(rawEmail)
+      setAuthBusy(true)
+      try {
+        const secret = generateTotpSecret()
+        const uri = buildOtpAuthUri(rawEmail || canonPhone, secret)
+        const qr = await generateTotpQrDataUrl(uri)
+        setPendingTotpSecret(secret)
+        setTotpQrUrl(qr)
+        setOtp('')
+        setAuthStep('otp')
+        setAuthMessage('Scan the QR code (or copy the key) into Google/Microsoft Authenticator, then enter the 6-digit code below.')
+      } catch (err) {
+        setAuthError(err?.message || 'Unable to generate Authenticator QR code.')
+      } finally {
+        setAuthBusy(false)
+      }
+      return
     }
 
+    setEmail(rawEmail)
     setAuthBusy(true)
     try {
       await dispatchEmailOtp(rawEmail, 'otp')
@@ -2672,29 +2856,32 @@ export default function App() {
     if (e?.preventDefault) e.preventDefault()
     setAuthError(''); setAuthMessage('')
     const cleanOtp = otp.trim()
-    if (!/^\d{4,8}$/.test(cleanOtp)) {
-      setAuthError('Please enter the 6-digit verification code from your email.')
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setAuthError('Please enter the 6-digit verification code.')
       return
     }
     setAuthBusy(true)
 
     const rawEmail = (email || phone || '').trim().toLowerCase()
-    const cleanPhone = getCanonicalPhone(phone) || phone.trim()
 
     try {
-      const verifyResult = await verifySupabaseEmailOtp(supabase, rawEmail, cleanOtp)
-
       if (targetMode === 'register') {
-        await syncSupabasePhoneMetadata(supabase, rawEmail, cleanPhone)
+        const ok = await verifyTotpToken(pendingTotpSecret, cleanOtp)
+        if (!ok) {
+          setAuthError('Code did not match. Enter the current 6-digit code shown in your Authenticator app.')
+          return
+        }
         setAuthStep('password')
-        setAuthMessage('Email verified! Now set a password for mobile number login.')
-      } else {
-        const metaPhone = verifyResult?.user?.user_metadata?.phone
-        const localMatched = findUserByIdentifier(getSavedUsers(), rawEmail)
-        const resolvedId = metaPhone || localMatched?.phone || rawEmail
-        await completeUserLogin(resolvedId, rawEmail)
-        setAuthStep('done')
+        setAuthMessage('Authenticator linked! Now create a password for mobile number login.')
+        return
       }
+
+      const verifyResult = await verifySupabaseEmailOtp(supabase, rawEmail, cleanOtp)
+      const metaPhone = verifyResult?.user?.user_metadata?.phone
+      const localMatched = findUserByIdentifier(getSavedUsers(), rawEmail)
+      const resolvedId = metaPhone || localMatched?.phone || rawEmail
+      await completeUserLogin(resolvedId, rawEmail)
+      setAuthStep('done')
     } catch (err) {
       setAuthError(friendlyEmailOtpError(err))
     } finally {
@@ -2717,6 +2904,7 @@ export default function App() {
     setTimeout(async () => {
       const cleanPhone = getCanonicalPhone(phone.trim()) || phone.trim()
       const cleanEmail = email.trim().toLowerCase()
+      const activeTotpSecret = pendingTotpSecret
       let users = getSavedUsers()
 
       // Generate the permanent unique invite code for this mobile number (never changes)
@@ -2732,6 +2920,7 @@ export default function App() {
         id: 'usr_' + Date.now(),
         phone: cleanPhone,
         email: cleanEmail,
+        totp_secret: activeTotpSecret,
         password: password,
         invite_code: uniqueInviteCode,
         createdAt: new Date().toISOString()
@@ -2744,7 +2933,7 @@ export default function App() {
       localStorage.setItem('our_universe_seeded', 'true')
       localStorage.setItem('our_universe_current_user', JSON.stringify({ user }))
 
-      // Save user to Supabase Cloud public.users table & Auth metadata
+      // Save user & TOTP metadata to Supabase Cloud
       if (configured && supabase) {
         try {
           await supabase.from('users').upsert({
@@ -2753,6 +2942,9 @@ export default function App() {
             password: password,
             invite_code: uniqueInviteCode
           })
+          if (activeTotpSecret) {
+            await saveTotpRecordToCloud(supabase, cleanPhone, activeTotpSecret, cleanEmail)
+          }
           if (cleanEmail) {
             await syncSupabasePhoneMetadata(supabase, cleanEmail, cleanPhone, {
               invite_code: uniqueInviteCode,
@@ -2769,6 +2961,8 @@ export default function App() {
       setConfirmPassword('')
       setPhone('')
       setEmail('')
+      setPendingTotpSecret('')
+      setTotpQrUrl('')
       setAuthStep('done')
       setAuthBusy(false)
 
@@ -3818,6 +4012,8 @@ export default function App() {
         email={email} setEmail={setEmail}
         otp={otp} setOtp={setOtp}
         pendingOtp={pendingOtp}
+        pendingTotpSecret={pendingTotpSecret}
+        totpQrUrl={totpQrUrl}
         password={password} setPassword={setPassword}
         confirmPassword={confirmPassword} setConfirmPassword={setConfirmPassword}
         authStep={authStep} setAuthStep={setAuthStep}
@@ -3828,12 +4024,15 @@ export default function App() {
         setAuthMessage={setAuthMessage}
         startOtp={startOtp}
         verifyOtp={verifyOtp}
+        verifyAuthenticatorLogin={verifyAuthenticatorLogin}
+        verifyResetAuthenticator={verifyResetAuthenticator}
         setAccountPassword={setAccountPassword}
         signInPassword={signInPassword}
         startResetOtp={startResetOtp}
         verifyResetOtp={verifyResetOtp}
         saveNewPassword={saveNewPassword}
         completeUserLogin={completeUserLogin}
+        setNotice={setNotice}
         loginMethod={loginMethod}
         setLoginMethod={setLoginMethod}
         supabaseSetupGuide={supabaseSetupGuide}
@@ -5612,6 +5811,29 @@ export default function App() {
           </div>
         </div>
 
+        {/* Authenticator App (Unlimited Free OTP) Card */}
+        <div className="account-card" style={{ borderColor: 'rgba(130, 220, 170, 0.35)', background: 'rgba(80, 200, 140, 0.06)' }}>
+          <div className="account-card-header">
+            <h3 className="account-card-title">
+              <ShieldCheck size={16} style={{ color: '#8ef0b5' }}/> Authenticator App (Unlimited Free OTP)
+            </h3>
+            <span style={{ fontSize: '11px', padding: '3px 9px', borderRadius: '999px', background: session?.user?.totp_secret ? 'rgba(80,200,120,0.2)' : 'rgba(255,255,255,0.08)', color: session?.user?.totp_secret ? '#9df5bd' : 'rgba(255,255,255,0.7)' }}>
+              {session?.user?.totp_secret ? '✓ Linked' : 'Not linked'}
+            </span>
+          </div>
+          <p style={{ fontSize: '13px', color: 'var(--muted)', margin: '0 0 12px', lineHeight: 1.5 }}>
+            Link Google Authenticator, Microsoft Authenticator, or Authy to generate infinite free 6-digit OTPs anytime — even offline, with zero email/SMS limits.
+          </p>
+          <button
+            className="primary-btn"
+            type="button"
+            onClick={openProfileTotpSetup}
+            style={{ fontSize: '13px', padding: '8px 14px', width: 'fit-content' }}
+          >
+            <KeyRound size={15}/> {session?.user?.totp_secret ? 'Re-link Authenticator App' : 'Link Authenticator App'}
+          </button>
+        </div>
+
         {/* Change Password Card */}
         <div className="account-card">
           <div className="account-card-header">
@@ -6726,7 +6948,42 @@ export default function App() {
           </Modal>
         )}
 
-        
+        {/* Link Authenticator App (TOTP) Modal */}
+        {showProfileTotpModal && (
+          <Modal title="Link Authenticator App (Unlimited OTP)" onClose={() => setShowProfileTotpModal(false)}>
+            <form onSubmit={confirmProfileTotpSetup} className="form-stack">
+              <p className="modal-lede" style={{ marginBottom: '4px' }}>
+                Scan this QR code in Google Authenticator, Microsoft Authenticator, or Authy (or copy the setup key below), then enter the 6-digit code to activate.
+              </p>
+              <TotpQrPanel
+                qrUrl={profileTotpQr}
+                secret={profileTotpSecret}
+                onCopy={() => {
+                  navigator.clipboard?.writeText(profileTotpSecret)
+                  setNotice('Authenticator setup key copied!')
+                }}
+              />
+              {profileTotpErr && <div className="notice error">{profileTotpErr}</div>}
+              <label>
+                Enter 6-digit code from Authenticator
+                <input
+                  value={profileTotpCode}
+                  onChange={e => setProfileTotpCode(e.target.value)}
+                  placeholder="Enter 6-digit code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  required
+                />
+              </label>
+              <button className="primary-btn full" disabled={profileTotpBusy} type="submit">
+                {profileTotpBusy ? <span className="spinner"/> : <ShieldCheck size={16}/>}
+                Verify & Activate Authenticator
+              </button>
+            </form>
+          </Modal>
+        )}
+
         {/* Random Memories Plate Relive Modal */}
         {showPlateModal && (plateItem || currentFeatured) && (() => {
           const activeItem = plateItem || currentFeatured
@@ -6910,25 +7167,74 @@ export default function App() {
   }
 }
 
+function TotpQrPanel({ qrUrl, secret, onCopy }) {
+  const formattedSecret = String(secret || '').match(/.{1,4}/g)?.join(' ') || secret
+  return (
+    <div style={{
+      background: 'rgba(255,255,255,0.04)',
+      border: '1px solid rgba(255,255,255,0.12)',
+      borderRadius: '14px',
+      padding: '14px',
+      textAlign: 'center',
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      gap: '10px'
+    }}>
+      {qrUrl && (
+        <div style={{ background: '#ffffff', padding: '8px', borderRadius: '12px', display: 'inline-block' }}>
+          <img src={qrUrl} alt="Authenticator QR Code" style={{ width: '164px', height: '164px', display: 'block' }} />
+        </div>
+      )}
+      <div style={{ fontSize: '11px', color: 'var(--muted)' }}>Or enter this setup key manually in Google / Microsoft Authenticator:</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        <code style={{
+          fontSize: '12px',
+          letterSpacing: '0.06em',
+          background: 'rgba(0,0,0,0.35)',
+          padding: '6px 10px',
+          borderRadius: '8px',
+          color: '#e5d4ff',
+          userSelect: 'all'
+        }}>
+          {formattedSecret}
+        </code>
+        <button
+          type="button"
+          className="outline-btn compact"
+          onClick={onCopy}
+          style={{ padding: '6px 10px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+        >
+          <Copy size={12}/> Copy Key
+        </button>
+      </div>
+    </div>
+  )
+}
+
 // =========================================================================
-// AuthScreen Component (Mobile OTP + Password Flow)
+// AuthScreen Component (Unlimited Authenticator TOTP + Password + Email OTP)
 // =========================================================================
 function AuthScreen(p) {
-  const [mode, setMode] = useState('login') // Default to 'login'
+  const [mode, setMode] = useState('login') // 'login' | 'register' | 'reset'
+  const [otpChannel, setOtpChannel] = useState('totp') // 'totp' | 'email'
 
   const {
     phone, setPhone,
     email, setEmail,
     otp, setOtp, pendingOtp,
+    pendingTotpSecret, totpQrUrl,
     password, setPassword,
     confirmPassword, setConfirmPassword,
     authStep, setAuthStep,
     authBusy, authMessage, authError,
     setAuthError, setAuthMessage,
     startOtp, verifyOtp,
+    verifyAuthenticatorLogin, verifyResetAuthenticator,
     setAccountPassword, signInPassword,
     startResetOtp, verifyResetOtp, saveNewPassword,
     completeUserLogin,
+    setNotice,
     loginMethod = 'otp', setLoginMethod,
     supabaseSetupGuide, setSupabaseSetupGuide,
     onBackToWelcome
@@ -6959,14 +7265,14 @@ function AuthScreen(p) {
               : <>Welcome back.<br/><em>Your memories are waiting.</em></>
             : mode === 'reset'
             ? authStep === 'phone'
-              ? <>Reset Password.<br/><em>Verify your email address.</em></>
+              ? <>Reset Password.<br/><em>Verify your identity.</em></>
               : authStep === 'reset_otp'
               ? <>Enter OTP code.<br/><em>Confirm your email.</em></>
               : <>Create new password.<br/><em>Set your password.</em></>
             : authStep === 'phone'
             ? <>Create your journey.<br/><em>Let’s make it yours.</em></>
             : authStep === 'otp'
-            ? <>Verify your email.<br/><em>Enter verification code.</em></>
+            ? <>Link Authenticator.<br/><em>Unlimited free OTPs.</em></>
             : <>Create your key.<br/><em>Set your password.</em></>}
         </h1>
 
@@ -6975,16 +7281,20 @@ function AuthScreen(p) {
             ? authStep === 'otp'
               ? 'Enter the 6-digit verification code sent to your email to unlock your private space.'
               : loginMethod === 'otp'
-                ? 'Sign in with your email address to receive a one-time code.'
-                : 'Sign in with your email or mobile number and password.'
+                ? otpChannel === 'totp'
+                  ? 'Sign in with a 6-digit code from Google or Microsoft Authenticator.'
+                  : 'Sign in with a one-time code sent to your email address.'
+                : 'Sign in with your mobile number or email and password.'
             : mode === 'reset'
             ? authStep === 'phone'
-              ? 'Enter your registered email address to receive a verification code.'
+              ? otpChannel === 'totp'
+                ? 'Enter your mobile number or email and current 6-digit Authenticator code.'
+                : 'Enter your registered email address to receive a verification code.'
               : authStep === 'reset_otp'
               ? 'Enter the 6-digit verification code sent to your email.'
               : 'Choose a new secure password of at least 6 characters.'
             : authStep === 'otp'
-            ? 'Enter the 6-digit verification code sent to your email.'
+            ? 'Scan the QR code in your Authenticator app and enter the 6-digit code.'
             : 'Enter your email & mobile number to create your private space.'}
         </p>
 
@@ -7002,7 +7312,7 @@ function AuthScreen(p) {
           )}
         </div>
 
-        {/* Login Method Switcher: Email OTP vs Password */}
+        {/* Login Method Switcher: Authenticator OTP vs Password */}
         {mode === 'login' && authStep !== 'otp' && (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '14px' }}>
             <button
@@ -7023,7 +7333,7 @@ function AuthScreen(p) {
                 gap: '6px'
               }}
             >
-              <Mail size={14} /> <span>Email OTP</span>
+              <ShieldCheck size={14} /> <span>Authenticator OTP</span>
             </button>
             <button
               type="button"
@@ -7057,31 +7367,87 @@ function AuthScreen(p) {
 
         {mode === 'reset' ? (
           authStep === 'phone' ? (
-            <form className="form-stack" onSubmit={startResetOtp}>
-              <label>
-                Registered email address
-                <input
-                  type="email"
-                  value={email}
-                  onChange={e=>setEmail(e.target.value)}
-                  placeholder="Enter your email address"
-                  autoComplete="email"
-                  required
-                />
-                <small>Enter your registered email address to receive a 6-digit verification code.</small>
-              </label>
-              <button className="primary-btn full" disabled={authBusy}>
-                {authBusy ? <span className="spinner"/> : <KeyRound size={16}/>}
-                Send Reset OTP <ArrowRight size={16}/>
-              </button>
-              <button
-                type="button"
-                className="text-btn"
-                onClick={() => { setMode('login'); setAuthStep('phone'); setAuthError?.(''); setAuthMessage?.(''); }}
-              >
-                ← Back to Sign In
-              </button>
-            </form>
+            otpChannel === 'totp' ? (
+              <form className="form-stack" onSubmit={verifyResetAuthenticator}>
+                <label>
+                  Registered mobile number or email
+                  <input
+                    value={phone}
+                    onChange={e=>setPhone(e.target.value)}
+                    placeholder="Enter mobile number or email"
+                    autoComplete="username"
+                    required
+                  />
+                </label>
+                <label>
+                  6-digit Authenticator code
+                  <input
+                    value={otp}
+                    onChange={e=>setOtp(e.target.value)}
+                    placeholder="Enter 6-digit Authenticator code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    required
+                  />
+                </label>
+                <button className="primary-btn full" disabled={authBusy}>
+                  {authBusy ? <span className="spinner"/> : <ShieldCheck size={16}/>}
+                  Verify Authenticator & Continue <ArrowRight size={16}/>
+                </button>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() => { setMode('login'); setAuthStep('phone'); setAuthError?.(''); setAuthMessage?.(''); }}
+                  >
+                    ← Back to Sign In
+                  </button>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() => { setOtpChannel('email'); setAuthError?.(''); setAuthMessage?.(''); }}
+                  >
+                    Use Email OTP instead
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form className="form-stack" onSubmit={startResetOtp}>
+                <label>
+                  Registered email address
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={e=>setEmail(e.target.value)}
+                    placeholder="Enter your email address"
+                    autoComplete="email"
+                    required
+                  />
+                  <small>Enter your registered email address to receive a 6-digit verification code.</small>
+                </label>
+                <button className="primary-btn full" disabled={authBusy}>
+                  {authBusy ? <span className="spinner"/> : <KeyRound size={16}/>}
+                  Send Reset OTP <ArrowRight size={16}/>
+                </button>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() => { setMode('login'); setAuthStep('phone'); setAuthError?.(''); setAuthMessage?.(''); }}
+                  >
+                    ← Back to Sign In
+                  </button>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() => { setOtpChannel('totp'); setAuthError?.(''); setAuthMessage?.(''); }}
+                  >
+                    Use Authenticator OTP
+                  </button>
+                </div>
+              </form>
+            )
           ) : authStep === 'reset_otp' ? (
             <form className="form-stack" onSubmit={verifyResetOtp}>
               <label>
@@ -7154,7 +7520,54 @@ function AuthScreen(p) {
           )
         ) : mode === 'login' ? (
           loginMethod === 'otp' ? (
-            authStep === 'phone' ? (
+            otpChannel === 'totp' ? (
+              <form className="form-stack" onSubmit={verifyAuthenticatorLogin}>
+                <label>
+                  Mobile number or Email
+                  <input
+                    value={phone}
+                    onChange={e=>setPhone(e.target.value)}
+                    placeholder="Enter registered mobile number or email"
+                    autoComplete="username"
+                    required
+                  />
+                </label>
+                <label>
+                  6-digit Authenticator code
+                  <input
+                    value={otp}
+                    onChange={e=>setOtp(e.target.value)}
+                    placeholder="Enter 6-digit code from Authenticator app"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    required
+                  />
+                  <small>Open Google Authenticator, Microsoft Authenticator, or Authy for an unlimited free code.</small>
+                </label>
+
+                <button className="primary-btn full" disabled={authBusy}>
+                  {authBusy ? <span className="spinner"/> : <ShieldCheck size={16}/>}
+                  Verify Code & Unlock Space <ArrowRight size={16}/>
+                </button>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() => { setLoginMethod('password'); setAuthError?.(''); setAuthMessage?.(''); }}
+                  >
+                    Use password instead
+                  </button>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() => { setOtpChannel('email'); setAuthStep('phone'); setAuthError?.(''); setAuthMessage?.(''); }}
+                  >
+                    Or send Email OTP
+                  </button>
+                </div>
+              </form>
+            ) : authStep === 'phone' ? (
               <form className="form-stack" onSubmit={(e) => startOtp(e, 'login')}>
                 <label>
                   Email address
@@ -7176,9 +7589,9 @@ function AuthScreen(p) {
                 <button
                   type="button"
                   className="text-btn"
-                  onClick={() => { setLoginMethod('password'); setAuthError?.(''); setAuthMessage?.(''); }}
+                  onClick={() => { setOtpChannel('totp'); setAuthError?.(''); setAuthMessage?.(''); }}
                 >
-                  Prefer password? Switch to password login
+                  ← Back to unlimited Authenticator OTP
                 </button>
               </form>
             ) : (
@@ -7213,11 +7626,11 @@ function AuthScreen(p) {
           ) : (
             <form className="form-stack" onSubmit={signInPassword}>
               <label>
-                Email or Mobile number
+                Mobile number or Email
                 <input
                   value={phone}
                   onChange={e=>setPhone(e.target.value)}
-                  placeholder="Enter email or mobile number"
+                  placeholder="Enter registered mobile number or email"
                   autoComplete="username"
                   required
                 />
@@ -7231,6 +7644,7 @@ function AuthScreen(p) {
                     style={{ fontSize: '11px', color: '#ff8ba8', padding: '0 4px', textDecoration: 'underline', border: 'none', background: 'transparent', cursor: 'pointer' }}
                     onClick={() => {
                       setMode('reset')
+                      setOtpChannel('totp')
                       setAuthStep('phone')
                       setAuthError?.('')
                       setAuthMessage?.('')
@@ -7268,12 +7682,13 @@ function AuthScreen(p) {
                 }}
                 onClick={() => {
                   setLoginMethod('otp')
+                  setOtpChannel('totp')
                   setAuthStep('phone')
                   setAuthError?.('')
                   setAuthMessage?.('')
                 }}
               >
-                <Mail size={15} /> <span>Sign in with Email OTP</span>
+                <ShieldCheck size={15} /> <span>Sign in with Authenticator OTP</span>
               </button>
             </form>
           )
@@ -7300,33 +7715,41 @@ function AuthScreen(p) {
                 autoComplete="tel"
                 required
               />
-              <small>Verify your email with OTP, and use this mobile number + password to sign back in anytime.</small>
+              <small>Next step: pair an Authenticator app for unlimited free 6-digit OTPs forever.</small>
             </label>
             <button className="primary-btn full" disabled={authBusy}>
-              {authBusy ? <span className="spinner"/> : <Mail size={16}/>}
-              Send Verification Code <ArrowRight size={16}/>
+              {authBusy ? <span className="spinner"/> : <ShieldCheck size={16}/>}
+              Setup Free Authenticator OTP <ArrowRight size={16}/>
             </button>
           </form>
         ) : authStep === 'otp' ? (
           <form className="form-stack" onSubmit={(e) => verifyOtp(e, 'register')}>
+            <TotpQrPanel
+              qrUrl={totpQrUrl}
+              secret={pendingTotpSecret}
+              onCopy={() => {
+                navigator.clipboard?.writeText(pendingTotpSecret)
+                setNotice?.('Authenticator setup key copied!')
+              }}
+            />
             <label>
-              Verification code (6-digit OTP)
+              6-digit Authenticator code
               <input
                 value={otp}
                 onChange={e=>setOtp(e.target.value)}
-                placeholder="Enter 6-digit OTP"
+                placeholder="Enter 6-digit code from app"
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                maxLength={8}
+                maxLength={6}
                 required
               />
             </label>
             <button className="primary-btn full" disabled={authBusy}>
               {authBusy ? <span className="spinner"/> : <ShieldCheck size={16}/>}
-              Verify OTP <ArrowRight size={16}/>
+              Verify Authenticator & Continue <ArrowRight size={16}/>
             </button>
             <button type="button" className="text-btn" onClick={()=>{setAuthStep('phone');setAuthError?.('');setAuthMessage?.('')}}>
-              ← Change email address
+              ← Edit email or mobile number
             </button>
           </form>
         ) : (
