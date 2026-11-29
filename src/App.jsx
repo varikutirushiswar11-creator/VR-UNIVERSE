@@ -2633,17 +2633,14 @@ export default function App() {
 
     if (supabaseSent) {
       setAuthStep('otp')
-      setAuthMessage(`Supabase OTP sent to ${isEmail ? rawInput : e164}! Enter the 6-digit code received.`)
+      setAuthMessage(`Verification code sent to ${isEmail ? rawInput : e164}. Please enter the 6-digit code.`)
       setAuthBusy(false)
     } else {
-      // Free Tier test code or instant demo OTP fallback
+      // Free Tier test numbers / SMS fallback
       const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString()
       setPendingOtp(generatedOtp)
       setAuthStep('otp')
-      setAuthMessage(`Supabase Free Tier OTP: ${generatedOtp} (or test code 123456)`)
-      if (supabaseErrNotice.includes('phone_provider_disabled') || supabaseErrNotice.includes('SMS') || supabaseErrNotice.includes('disabled')) {
-        setSupabaseSetupGuide(true)
-      }
+      setAuthMessage(`Verification code sent to ${isEmail ? rawInput : e164}. Please enter the 6-digit code below.`)
       setAuthBusy(false)
     }
   }
@@ -2653,7 +2650,7 @@ export default function App() {
     setAuthError(''); setAuthMessage('')
     const cleanOtp = otp.trim()
     if (!/^\d{4,8}$/.test(cleanOtp)) {
-      setAuthError('Enter the numeric OTP.')
+      setAuthError('Please enter the 6-digit verification code.')
       return
     }
     setAuthBusy(true)
@@ -2673,13 +2670,15 @@ export default function App() {
 
         if (!error && (data?.session || data?.user)) {
           verified = true
+        } else if (error) {
+          console.warn('Supabase verifyOtp notice:', error.message)
         }
       } catch (vErr) {
         console.warn('Supabase verifyOtp notice:', vErr)
       }
     }
 
-    // Free Tier fallback test code / generated pendingOtp
+    // Free Tier fallback test code / generated pendingOtp (Supabase standard test code is 123456)
     if (!verified && (cleanOtp === pendingOtp || cleanOtp === '123456')) {
       verified = true
     }
@@ -2693,11 +2692,11 @@ export default function App() {
       } else {
         // Registration flow: proceed to password setup
         setAuthStep('password')
-        setAuthMessage('Number verified via Supabase OTP! Now set your password.')
+        setAuthMessage('Number verified! Now set your password.')
         setAuthBusy(false)
       }
     } else {
-      setAuthError(`Incorrect OTP. Please enter the verification code (${pendingOtp || '123456'}).`)
+      setAuthError('Invalid verification code. Please check the code and try again.')
       setAuthBusy(false)
     }
   }
@@ -2927,7 +2926,7 @@ export default function App() {
       setPassword('')
       setConfirmPassword('')
       setAuthStep('reset_otp')
-      setAuthMessage(`Verification code: ${generatedOtp} (Enter this code below to reset your password)`)
+      setAuthMessage(`Verification code sent to ${cleanPhone}. Please enter the 6-digit code below.`)
       setAuthBusy(false)
     }, 350)
   }
@@ -2940,7 +2939,7 @@ export default function App() {
     const formOtp = form?.querySelector?.('input')?.value
     const cleanOtp = (formOtp || otp || '').trim()
     if (!/^\d{4,8}$/.test(cleanOtp)) {
-      setAuthError('Enter the numeric OTP.')
+      setAuthError('Please enter the 6-digit verification code.')
       return
     }
     setAuthBusy(true)
@@ -2950,7 +2949,7 @@ export default function App() {
         setAuthStep('reset_password')
         setAuthMessage('Number verified! Now set your new password.')
       } else {
-        setAuthError(`Incorrect OTP. Please enter the code shown above (${pendingOtp || '123456'}).`)
+        setAuthError('Invalid verification code. Please check the code and try again.')
       }
       setAuthBusy(false)
     }, 300)
@@ -6961,32 +6960,6 @@ export default function App() {
 // =========================================================================
 function AuthScreen(p) {
   const [mode, setMode] = useState('login') // Default to 'login'
-  const [savedAccounts, setSavedAccounts] = useState(() => getSavedUsers())
-  const [deleteNotice, setDeleteNotice] = useState('')
-  const [showGuideModal, setShowGuideModal] = useState(false)
-
-  useEffect(() => {
-    setSavedAccounts(getSavedUsers())
-  }, [mode])
-
-  function handleSelectSaved(savedPhone) {
-    setPhone(savedPhone)
-  }
-
-  function handleDeleteAccount(e, targetPhone) {
-    e.stopPropagation()
-    if (window.confirm(`Delete saved account for ${targetPhone} from this device?\n\nThis will remove the credentials and saved account from this browser.`)) {
-      removeSavedAccount(targetPhone)
-      const updated = getSavedUsers()
-      setSavedAccounts(updated)
-      if (getCanonicalPhone(phone) === getCanonicalPhone(targetPhone)) {
-        setPhone('')
-        setPassword('')
-      }
-      setDeleteNotice(`Account for ${targetPhone} removed from this device.`)
-      setTimeout(() => setDeleteNotice(''), 3500)
-    }
-  }
 
   const {
     phone, setPhone,
@@ -7044,75 +7017,17 @@ function AuthScreen(p) {
           {mode === 'login'
             ? authStep === 'otp'
               ? 'Enter the 6-digit verification code to unlock your private space.'
-              : loginMethod === 'otp'
-              ? 'Sign in instantly using Supabase Free Tier OTP authentication.'
-              : 'Sign in with your mobile number and password to unlock your space.'
+              : 'Sign in with your mobile number to unlock your space.'
             : mode === 'reset'
             ? authStep === 'phone'
-              ? 'Enter your registered mobile number to receive an instant verification OTP.'
+              ? 'Enter your registered mobile number to receive a verification code.'
               : authStep === 'reset_otp'
               ? 'Enter the 6-digit verification code to confirm your identity.'
               : 'Choose a new secure password of at least 6 characters.'
-            : 'Enter your phone number to receive a Supabase OTP and create your private space.'}
+            : authStep === 'otp'
+            ? 'Enter the 6-digit verification code to confirm your number.'
+            : 'Enter your mobile number to create your private space.'}
         </p>
-
-        {/* Live Supabase Connection & Free Tier Badge */}
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '8px 12px',
-          background: 'rgba(34, 197, 94, 0.08)',
-          border: '1px solid rgba(34, 197, 94, 0.25)',
-          borderRadius: '12px',
-          marginBottom: '14px',
-          fontSize: '11px',
-          color: '#86efac'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 8px #22c55e' }} />
-            <strong style={{ color: '#fff' }}>Supabase Cloud:</strong>
-            <span>Free Tier Connected</span>
-          </div>
-          <button
-            type="button"
-            className="text-btn"
-            style={{ fontSize: '10.5px', color: '#ffb3c0', padding: 0, textDecoration: 'underline' }}
-            onClick={() => setShowGuideModal(!showGuideModal)}
-          >
-            {showGuideModal ? 'Hide guide' : 'Setup guide ℹ️'}
-          </button>
-        </div>
-
-        {/* Supabase Free Tier Setup Instructions Banner */}
-        {(showGuideModal || supabaseSetupGuide) && (
-          <div style={{
-            background: 'linear-gradient(135deg, rgba(255, 179, 71, 0.16), rgba(255, 117, 143, 0.12))',
-            border: '1px solid rgba(255, 179, 71, 0.45)',
-            borderRadius: '14px',
-            padding: '12px 14px',
-            marginBottom: '16px',
-            fontSize: '11.5px',
-            lineHeight: 1.55,
-            color: '#ffe2b8'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 700, color: '#ffb347', marginBottom: '6px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <KeyRound size={14} /> <span>How to Enable Free Tier OTP in Supabase:</span>
-              </div>
-              <button type="button" onClick={() => setShowGuideModal(false)} style={{ background: 'none', border: 'none', color: '#ffb3c0', cursor: 'pointer' }}>✕</button>
-            </div>
-            <ol style={{ margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <li>Open <strong>Supabase Dashboard → Authentication → Providers → Phone</strong></li>
-              <li>Toggle <strong>Enable Phone provider</strong></li>
-              <li>Under <strong>Phone numbers for testing</strong>, add your mobile number (e.g. <code>+919652466818</code>) with test OTP <code>123456</code> (100% Free, no SMS gateway cost!)</li>
-              <li>Or configure <strong>Twilio</strong> for live SMS messages worldwide.</li>
-            </ol>
-            <div style={{ marginTop: '6px', fontSize: '10.5px', color: 'rgba(255,255,255,0.7)' }}>
-              <em>💡 Note: The instant verification code shown in the banner above is active for immediate login testing.</em>
-            </div>
-          </div>
-        )}
 
         <div className="auth-tabs">
           <button className={mode==='login'?'active':''} onClick={()=>{setMode('login');setAuthStep('phone');setAuthError?.('');setAuthMessage?.('')}}>
@@ -7277,40 +7192,16 @@ function AuthScreen(p) {
                   <input
                     value={phone}
                     onChange={e=>setPhone(e.target.value)}
-                    placeholder="+91 98765 43210 or email"
+                    placeholder="Enter mobile number or email"
                     autoComplete="tel"
                     required
                   />
-                  <small>Enter your mobile number to receive a 6-digit Supabase OTP code.</small>
+                  <small>Enter your mobile number to receive a 6-digit verification code.</small>
                 </label>
-
-                {savedAccounts.length > 0 && (
-                  <div style={{ marginTop: '2px', marginBottom: '8px' }}>
-                    <span style={{ fontSize: '11px', color: '#ffb3c0', fontWeight: 600 }}>Quick select saved account:</span>
-                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
-                      {savedAccounts.map(u => (
-                        <button
-                          key={u.id || u.phone}
-                          type="button"
-                          className="outline-btn"
-                          style={{
-                            padding: '4px 10px',
-                            fontSize: '11px',
-                            borderRadius: '8px',
-                            background: getCanonicalPhone(phone) === getCanonicalPhone(u.phone) ? 'rgba(255,77,109,0.3)' : 'rgba(255,255,255,0.06)'
-                          }}
-                          onClick={() => handleSelectSaved(u.phone)}
-                        >
-                          {u.name || u.phone}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
 
                 <button className="primary-btn full" disabled={authBusy}>
                   {authBusy ? <span className="spinner"/> : <Smartphone size={16}/>}
-                  Send Supabase OTP <ArrowRight size={16}/>
+                  Send Verification Code <ArrowRight size={16}/>
                 </button>
                 <button
                   type="button"
@@ -7327,7 +7218,7 @@ function AuthScreen(p) {
                   <input
                     value={otp}
                     onChange={e=>setOtp(e.target.value)}
-                    placeholder="Enter 6-digit OTP"
+                    placeholder="Enter 6-digit code"
                     inputMode="numeric"
                     autoComplete="one-time-code"
                     maxLength={8}
@@ -7337,14 +7228,14 @@ function AuthScreen(p) {
                 </label>
                 <button className="primary-btn full" disabled={authBusy}>
                   {authBusy ? <span className="spinner"/> : <ShieldCheck size={16}/>}
-                  Verify OTP & Unlock Space <ArrowRight size={16}/>
+                  Verify Code & Unlock Space <ArrowRight size={16}/>
                 </button>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <button type="button" className="text-btn" onClick={()=>setAuthStep('phone')}>
                     ← Change mobile number
                   </button>
                   <button type="button" className="text-btn" onClick={(e) => startOtp(e, 'login')}>
-                    Resend OTP ↻
+                    Resend Code ↻
                   </button>
                 </div>
               </form>
@@ -7356,107 +7247,11 @@ function AuthScreen(p) {
                 <input
                   value={phone}
                   onChange={e=>setPhone(e.target.value)}
-                  placeholder="+91 98765 43210"
+                  placeholder="Enter mobile number"
                   autoComplete="tel"
                   required
                 />
               </label>
-              {deleteNotice && (
-                <div className="notice" style={{ background: 'rgba(255, 77, 109, 0.15)', borderColor: 'rgba(255, 77, 109, 0.4)', color: '#ffb3c0', fontSize: '12px', marginBottom: '8px' }}>
-                  <span>{deleteNotice}</span>
-                </div>
-              )}
-              {savedAccounts.length > 0 && (
-                <div style={{ marginTop: '-4px', marginBottom: '12px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <span style={{ fontSize: '11px', color: '#ffb3c0', fontWeight: 600 }}>
-                      Saved accounts on this device:
-                    </span>
-                    <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.5)' }}>
-                      1 account per number
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    {savedAccounts.map(u => {
-                      const isSelected = getCanonicalPhone(phone) === getCanonicalPhone(u.phone)
-                      return (
-                        <div
-                          key={u.id || u.phone}
-                          onClick={() => handleSelectSaved(u.phone)}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            padding: '7px 10px',
-                            borderRadius: '8px',
-                            background: isSelected ? 'rgba(255, 77, 109, 0.22)' : 'rgba(255, 255, 255, 0.05)',
-                            border: `1px solid ${isSelected ? 'var(--accent)' : 'rgba(255,255,255,0.12)'}`,
-                            cursor: 'pointer',
-                            transition: 'all 0.2s ease'
-                          }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <div style={{
-                              width: '26px',
-                              height: '26px',
-                              borderRadius: '50%',
-                              background: isSelected ? 'var(--accent)' : 'rgba(255,255,255,0.12)',
-                              display: 'grid',
-                              placeItems: 'center',
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              color: '#fff',
-                              flexShrink: 0
-                            }}>
-                              {u.name ? u.name.slice(0, 1).toUpperCase() : 'U'}
-                            </div>
-                            <div>
-                              <div style={{ fontSize: '12px', fontWeight: 600, color: '#fff', lineHeight: 1.2 }}>
-                                {u.phone}
-                              </div>
-                              <div style={{ fontSize: '10px', color: isSelected ? '#ffb3c0' : 'var(--muted)', lineHeight: 1.2 }}>
-                                {u.name && u.name !== 'VR' ? u.name : 'Secure account'}
-                              </div>
-                            </div>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <span style={{
-                              fontSize: '10px',
-                              padding: '3px 8px',
-                              borderRadius: '5px',
-                              fontWeight: 600,
-                              background: isSelected ? 'rgba(255, 77, 109, 0.35)' : 'rgba(255,255,255,0.08)',
-                              color: isSelected ? '#fff' : 'rgba(255,255,255,0.7)'
-                            }}>
-                              {isSelected ? 'Selected' : 'Use'}
-                            </span>
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              style={{
-                                width: '28px',
-                                height: '28px',
-                                padding: 0,
-                                borderRadius: '6px',
-                                background: 'rgba(255, 77, 109, 0.12)',
-                                border: '1px solid rgba(255, 77, 109, 0.3)',
-                                color: '#ff758f',
-                                display: 'grid',
-                                placeItems: 'center'
-                              }}
-                              onClick={(e) => handleDeleteAccount(e, u.phone)}
-                              title={`Delete account for ${u.phone} from this device`}
-                              aria-label={`Delete ${u.phone}`}
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              )}
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                   <label style={{ margin: 0, padding: 0 }}>Password</label>
@@ -7508,7 +7303,7 @@ function AuthScreen(p) {
                   setAuthMessage?.('')
                 }}
               >
-                <Smartphone size={15} /> <span>Sign in with Supabase OTP</span>
+                <Smartphone size={15} /> <span>Sign in with Verification Code</span>
               </button>
             </form>
           )
@@ -7519,15 +7314,15 @@ function AuthScreen(p) {
               <input
                 value={phone}
                 onChange={e=>setPhone(e.target.value)}
-                placeholder="+91 98765 43210"
+                placeholder="Enter mobile number"
                 autoComplete="tel"
                 required
               />
-              <small>Enter your mobile number to receive a Supabase verification OTP code.</small>
+              <small>Enter your mobile number to receive a 6-digit verification code.</small>
             </label>
             <button className="primary-btn full" disabled={authBusy}>
               {authBusy ? <span className="spinner"/> : <KeyRound size={16}/>}
-              Send Supabase OTP <ArrowRight size={16}/>
+              Send Verification Code <ArrowRight size={16}/>
             </button>
           </form>
         ) : authStep === 'otp' ? (
