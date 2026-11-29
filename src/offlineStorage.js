@@ -266,7 +266,7 @@ export async function updateSyncStatus(id, newStatus = 'synced') {
   }
 }
 
-// Remove an item from IndexedDB
+// Remove an item from IndexedDB (Local cache ONLY - never deletes from cloud Supabase)
 export async function deleteOfflineMedia(id) {
   try {
     const db = await openDB()
@@ -284,4 +284,245 @@ export async function deleteOfflineMedia(id) {
   } catch (err) {
     return false
   }
+}
+
+// Clear all local downloaded media from IndexedDB (Cloud memories remain completely safe)
+export async function clearAllOfflineMedia() {
+  try {
+    const db = await openDB()
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_BLOBS, 'readwrite')
+        const store = tx.objectStore(STORE_BLOBS)
+        const req = store.clear()
+        req.onsuccess = () => resolve(true)
+        req.onerror = () => resolve(false)
+      } catch {
+        resolve(false)
+      }
+    })
+  } catch (err) {
+    return false
+  }
+}
+
+// Check if a specific media item is already downloaded and saved locally in IndexedDB
+export async function isMediaDownloaded(id) {
+  if (!id) return false
+  try {
+    const db = await openDB()
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_BLOBS, 'readonly')
+        const store = tx.objectStore(STORE_BLOBS)
+        const req = store.get(id)
+        req.onsuccess = () => {
+          const rec = req.result
+          resolve(Boolean(rec && (rec.blob || (rec.size_bytes && rec.size_bytes > 0))))
+        }
+        req.onerror = () => resolve(false)
+      } catch {
+        resolve(false)
+      }
+    })
+  } catch {
+    return false
+  }
+}
+
+// Get the full Set of downloaded memory IDs in IndexedDB for fast O(1) status lookup
+export async function getDownloadedIds() {
+  try {
+    const db = await openDB()
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_BLOBS, 'readonly')
+        const store = tx.objectStore(STORE_BLOBS)
+        const req = store.getAllKeys ? store.getAllKeys() : store.getAll()
+        req.onsuccess = () => {
+          const res = req.result || []
+          const ids = res.map(item => (typeof item === 'object' ? item.id : item))
+          resolve(new Set(ids))
+        }
+        req.onerror = () => resolve(new Set())
+      } catch {
+        resolve(new Set())
+      }
+    })
+  } catch {
+    return new Set()
+  }
+}
+
+// Generate a lightweight, compressed thumbnail for instant local grid loading
+export async function generateThumbnail(imageBlob, maxDim = 320) {
+  if (typeof window === 'undefined' || !imageBlob || !imageBlob.type?.startsWith('image/')) {
+    return null
+  }
+  try {
+    if ('createImageBitmap' in window) {
+      const bitmap = await createImageBitmap(imageBlob)
+      const { width, height } = bitmap
+      let targetW = width
+      let targetH = height
+      if (width > maxDim || height > maxDim) {
+        if (width > height) {
+          targetW = maxDim
+          targetH = Math.round((height * maxDim) / width)
+        } else {
+          targetH = maxDim
+          targetW = Math.round((width * maxDim) / height)
+        }
+      }
+      const canvas = document.createElement('canvas')
+      canvas.width = targetW
+      canvas.height = targetH
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(bitmap, 0, 0, targetW, targetH)
+      return new Promise((resolve) => {
+        canvas.toBlob(blob => resolve(blob), 'image/jpeg', 0.82)
+      })
+    }
+  } catch (e) {
+    console.warn('[OfflineStorage] generateThumbnail fallback:', e)
+  }
+  return null
+}
+
+// Get device storage quota, used space, and persistence status
+export async function getStorageUsage() {
+  let isPersistent = false
+  let quotaBytes = 0
+  let usedBytes = 0
+
+  if (typeof navigator !== 'undefined' && navigator.storage) {
+    if (navigator.storage.persisted) {
+      try { isPersistent = await navigator.storage.persisted() } catch {}
+    }
+    if (navigator.storage.estimate) {
+      try {
+        const est = await navigator.storage.estimate()
+        quotaBytes = est.quota || 0
+        usedBytes = est.usage || 0
+      } catch {}
+    }
+  }
+
+  let localMediaCount = 0
+  let localMediaBytes = 0
+  try {
+    const db = await openDB()
+    const tx = db.transaction(STORE_BLOBS, 'readonly')
+    const store = tx.objectStore(STORE_BLOBS)
+    const records = await new Promise((resolve) => {
+      const req = store.getAll()
+      req.onsuccess = () => resolve(req.result || [])
+      req.onerror = () => resolve([])
+    })
+    localMediaCount = records.length
+    localMediaBytes = records.reduce((sum, r) => sum + (r.size_bytes || r.blob?.size || 0), 0)
+  } catch {}
+
+  const usedMB = (localMediaBytes / (1024 * 1024)).toFixed(1)
+  const quotaMB = quotaBytes ? (quotaBytes / (1024 * 1024)).toFixed(0) : 'Unlimited'
+  const percentUsed = quotaBytes ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0
+
+  return {
+    isPersistent,
+    quotaBytes,
+    usedBytes,
+    localMediaCount,
+    localMediaBytes,
+    usedMB,
+    quotaMB,
+    percentUsed
+  }
+}
+
+// Request persistent browser storage so browser will never purge offline media cache
+export async function requestPersistentStorage() {
+  if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.persist) {
+    try {
+      return await navigator.storage.persist()
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
+// Download media item with progress tracking, thumbnail generation, and storage in IndexedDB
+export async function fetchAndSaveMedia(mediaItem, onProgress = null, abortSignal = null) {
+  if (!mediaItem || !mediaItem.id) {
+    throw new Error('Invalid media item')
+  }
+
+  const url = mediaItem.signedUrl || mediaItem.url || mediaItem.file_url
+  if (!url) {
+    throw new Error('No download URL available for this memory')
+  }
+
+  // If already a local blob URL or memory has blob attached, directly store
+  if (url.startsWith('blob:') && mediaItem.blob) {
+    await saveOfflineMedia(mediaItem.id, mediaItem.blob, {
+      ...mediaItem,
+      download_status: 'downloaded',
+      downloaded_at: Date.now()
+    })
+    return true
+  }
+
+  const response = await fetch(url, {
+    signal: abortSignal,
+    mode: 'cors',
+    cache: 'force-cache'
+  })
+
+  if (!response.ok) {
+    throw new Error(`Failed to download media: HTTP ${response.status}`)
+  }
+
+  const contentLength = response.headers.get('content-length')
+  const total = contentLength ? parseInt(contentLength, 10) : (mediaItem.size_bytes || 0)
+  let loaded = 0
+  let blob = null
+
+  if (response.body && onProgress && total > 0) {
+    const reader = response.body.getReader()
+    const chunks = []
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+      loaded += value.length
+      if (onProgress && total > 0) {
+        const percent = Math.min(100, Math.round((loaded / total) * 100))
+        onProgress({ percent, loaded, total })
+      }
+    }
+    const contentType = response.headers.get('content-type') || mediaItem.mime_type || (mediaItem.media_type === 'video' ? 'video/mp4' : 'image/jpeg')
+    blob = new Blob(chunks, { type: contentType })
+  } else {
+    blob = await response.blob()
+    if (onProgress) onProgress({ percent: 100, loaded: blob.size, total: blob.size })
+  }
+
+  // Generate thumbnail for images
+  let thumbnailBlob = null
+  if (mediaItem.media_type !== 'video' && blob.type?.startsWith('image/')) {
+    try {
+      thumbnailBlob = await generateThumbnail(blob, 320)
+    } catch {}
+  }
+
+  // Save to IndexedDB
+  await saveOfflineMedia(mediaItem.id, blob, {
+    ...mediaItem,
+    thumbnail_blob: thumbnailBlob,
+    size_bytes: blob.size,
+    download_status: 'downloaded',
+    downloaded_at: Date.now()
+  })
+
+  return true
 }

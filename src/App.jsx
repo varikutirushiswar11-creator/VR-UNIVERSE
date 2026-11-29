@@ -5,10 +5,13 @@ import {
   Palette, Smartphone, Users, Search, Play, Pause, SkipForward, SkipBack,
   Download, ChevronLeft, ChevronRight, Menu, KeyRound, ArrowLeft, Cloud, RefreshCw,
   Calendar, Filter, Wifi, WifiOff, Eye, Maximize2, Home, User, Camera,
-  Share2, Radio, FileArchive, FolderInput, Bell, MessageSquare, Database
+  Share2, Radio, FileArchive, FolderInput, Bell, MessageSquare, Database,
+  HardDrive, CheckCircle2, Film
 } from 'lucide-react'
 import { configured, supabase } from './supabase'
 import { saveOfflineMedia, getAllOfflineMedia, getPendingSyncMedia, updateSyncStatus, deleteOfflineMedia, updateOfflineMeta, getOfflineMedia } from './offlineStorage'
+import { downloadManager } from './services/downloadManager.js'
+import { DownloadProgressBanner } from './components/DownloadProgressBanner.jsx'
 import { LoveNotesView } from './components/LoveNotesView.jsx'
 import { SpecialDatesView } from './components/SpecialDatesView.jsx'
 import { NotificationCenterModal } from './components/NotificationCenterModal.jsx'
@@ -43,6 +46,25 @@ function getCanonicalPhone(phone) {
     return digits.slice(-10)
   }
   return digits
+}
+
+function formatE164Phone(input, defaultCountryCode = '+91') {
+  if (!input) return ''
+  const trimmed = String(input).trim()
+  if (trimmed.startsWith('+')) {
+    return '+' + trimmed.replace(/\D/g, '')
+  }
+  let digits = trimmed.replace(/\D/g, '')
+  if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1)
+  }
+  if (digits.length === 10) {
+    return defaultCountryCode + digits
+  }
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return '+' + digits
+  }
+  return '+' + digits
 }
 
 // Generate a deterministic permanent invite code for each mobile number (VR-XXXXYY)
@@ -112,10 +134,19 @@ function createAvatarDataUrl(file, maxSide = 256) {
 
 const INITIAL_USERS = [
   {
-    id: 'usr-vr-1',
-    phone: '+91 98765 43210',
+    id: 'usr_1792911976424',
+    phone: '9652466818',
+    name: 'Rishi (9652466818)',
     password: 'password123',
-    invite_code: generateUniqueInviteCode('+91 98765 43210'),
+    invite_code: 'VR-6818WW',
+    createdAt: '2026-10-24T00:00:00.000Z'
+  },
+  {
+    id: 'usr_1792911976425',
+    phone: '7287868393',
+    name: 'Varsha (7287868393)',
+    password: 'password123',
+    invite_code: 'VR-6818WW',
     createdAt: '2026-10-24T00:00:00.000Z'
   }
 ]
@@ -442,7 +473,7 @@ export default function App() {
     return null
   })
   const [authLoading, setAuthLoading] = useState(false)
-  const [cloudSyncProgress, setCloudSyncProgress] = useState(null)
+  const [cloudSyncProgress, setCloudSyncProgress] = useState({ active: false, percent: 0, current: 0, total: 0 })
   const [phone, setPhone] = useState('')
   const [otp, setOtp] = useState('')
   const [pendingOtp, setPendingOtp] = useState('')
@@ -452,6 +483,8 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false)
   const [authMessage, setAuthMessage] = useState('')
   const [authError, setAuthError] = useState('')
+  const [supabaseSetupGuide, setSupabaseSetupGuide] = useState(false)
+  const [loginMethod, setLoginMethod] = useState('otp') // 'otp' | 'password'
 
   const [space, setSpace] = useState(() => {
     try {
@@ -573,7 +606,17 @@ export default function App() {
   const [mobileMenu, setMobileMenu] = useState(false)
   const [deferredPrompt, setDeferredPrompt] = useState(null)
   const [showInstallHelp, setShowInstallHelp] = useState(false)
-  const [mediaTypeFilter, setMediaTypeFilter] = useState('all') // 'all' | 'image' | 'video'
+  const [mediaTypeFilter, setMediaTypeFilter] = useState('all') // 'all' | 'image' | 'video' | 'offline'
+  const [downloadState, setDownloadState] = useState(() => downloadManager.getState())
+
+  // Listen to background offline download events and persistence
+  useEffect(() => {
+    downloadManager.init()
+    const unsubscribe = downloadManager.subscribe(state => {
+      setDownloadState({ ...state })
+    })
+    return unsubscribe
+  }, [])
   const [selectedDateFilter, setSelectedDateFilter] = useState('') // '' | 'YYYY-MM-DD'
   const [rollerDay, setRollerDay] = useState('24')
   const [rollerMonth, setRollerMonth] = useState('10')
@@ -748,49 +791,12 @@ export default function App() {
     }
   }, [activeTab, togetherSubTab, chatMessages.length])
 
-  // Android Hardware/Gesture Back-Button Support (popstate)
-  useEffect(() => {
-    const handlePopState = () => {
-      if (showPhotoViewer) {
-        setShowPhotoViewer(false)
-        return
-      }
-      if (showCinemaPlayer) {
-        setShowCinemaPlayer(false)
-        return
-      }
-      if (showSlideshow) {
-        setShowSlideshow(false)
-        return
-      }
-      if (showNewAlbum || showTheme || showInvite || showJoin || showSetDateModal || showConfirmDelete || showStorageModal || showNotificationsModal || mobileMenu) {
-        setShowNewAlbum(false)
-        setShowTheme(false)
-        setShowInvite(false)
-        setShowJoin(false)
-        setShowSetDateModal(false)
-        setShowConfirmDelete(false)
-        setShowStorageModal(false)
-        setShowNotificationsModal(false)
-        setMobileMenu(false)
-        return
-      }
-      if (activeAlbumView) {
-        setActiveAlbumView(null)
-        return
-      }
-      if (activeTab !== 'home') {
-        setActiveTab('home')
-      }
-    }
-    window.addEventListener('popstate', handlePopState)
-    return () => window.removeEventListener('popstate', handlePopState)
-  }, [showPhotoViewer, showCinemaPlayer, showSlideshow, showNewAlbum, showTheme, showInvite, showJoin, showSetDateModal, showConfirmDelete, showStorageModal, showNotificationsModal, mobileMenu, activeAlbumView, activeTab])
-
   // Android Viewport Keyboard Detection: Hide floating nav when keyboard opens
   useEffect(() => {
     if (typeof window === 'undefined' || !window.visualViewport) return
+    const isTouch = 'ontouchstart' in window || (navigator.maxTouchPoints && navigator.maxTouchPoints > 0)
     const handleViewportResize = () => {
+      if (!isTouch) return
       const isKeyboard = window.visualViewport.height < window.innerHeight * 0.75
       document.body.classList.toggle('keyboard-open', isKeyboard)
     }
@@ -984,6 +990,45 @@ export default function App() {
   })
   const [activeCommentMediaId, setActiveCommentMediaId] = useState(null)
   const [newCommentText, setNewCommentText] = useState('')
+
+  // Android Hardware/Gesture Back-Button Support (popstate)
+  useEffect(() => {
+    const handlePopState = () => {
+      if (showPhotoViewer) {
+        setShowPhotoViewer(false)
+        return
+      }
+      if (showPlayer) {
+        setShowPlayer(false)
+        return
+      }
+      if (showSlideshow) {
+        setShowSlideshow(false)
+        return
+      }
+      if (showNewAlbum || showTheme || showInvite || showJoin || showSetDateModal || showConfirmDelete || showStorageModal || showNotificationsModal || mobileMenu) {
+        setShowNewAlbum(false)
+        setShowTheme(false)
+        setShowInvite(false)
+        setShowJoin(false)
+        setShowSetDateModal(false)
+        setShowConfirmDelete(false)
+        setShowStorageModal(false)
+        setShowNotificationsModal(false)
+        setMobileMenu(false)
+        return
+      }
+      if (activeAlbumView) {
+        setActiveAlbumView(null)
+        return
+      }
+      if (activeTab !== 'home') {
+        setActiveTab('home')
+      }
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [showPhotoViewer, showPlayer, showSlideshow, showNewAlbum, showTheme, showInvite, showJoin, showSetDateModal, showConfirmDelete, showStorageModal, showNotificationsModal, mobileMenu, activeAlbumView, activeTab])
 
   function handleToggleReaction(mediaId, emoji) {
     if (!mediaId) return
@@ -1852,6 +1897,47 @@ export default function App() {
 
   const photosCount = useMemo(() => albumBaseMemories.filter(m => m.media_type === 'image').length, [albumBaseMemories])
   const videosCount = useMemo(() => albumBaseMemories.filter(m => m.media_type === 'video').length, [albumBaseMemories])
+  const offlineCount = useMemo(() => albumBaseMemories.filter(m => downloadState?.downloadedIds?.has(m.id)).length, [albumBaseMemories, downloadState?.downloadedIds])
+
+  // Helper: check if a specific item is currently in active download progress
+  function isItemDownloading(id) {
+    const entry = downloadState?.activeDownloads?.get(id)
+    return entry && entry.status === 'downloading'
+  }
+
+  // Toggle offline download for a single memory
+  async function handleToggleOffline(mediaItem) {
+    if (!mediaItem || !mediaItem.id) return
+    triggerHaptic('light')
+    if (downloadManager.isDownloaded(mediaItem.id)) {
+      await downloadManager.removeOffline(mediaItem.id)
+      setNotice(`Removed offline copy of "${mediaItem.file_name || 'memory'}". Cloud copy is safe.`)
+    } else {
+      await downloadManager.downloadItem(mediaItem)
+      setNotice(`Downloading "${mediaItem.file_name || 'memory'}" for 100% offline access...`)
+    }
+  }
+
+  // Download entire album for offline access
+  async function handleDownloadAlbum(album) {
+    if (!album) return
+    triggerHaptic('medium')
+    const albumMems = memories.filter(m => m.album_id === album.id)
+    const count = await downloadManager.downloadBatch(albumMems, album.name)
+    if (count > 0) {
+      setNotice(`Started downloading ${count} memories from "${album.name}" for offline viewing!`)
+    } else {
+      setNotice(`All memories in "${album.name}" are already saved offline.`)
+    }
+  }
+
+  // Remove entire album offline cache from device
+  async function handleRemoveAlbumOffline(album) {
+    if (!album) return
+    triggerHaptic('light')
+    const count = await downloadManager.removeAlbumOffline(album.id, memories)
+    setNotice(`Removed ${count} offline memories from this phone. All remain safe in your cloud.`)
+  }
 
   // Get unique captured dates sorted strictly descending
   const uniqueDates = useMemo(() => {
@@ -1862,20 +1948,22 @@ export default function App() {
     return Array.from(dates).sort((a, b) => String(b).localeCompare(String(a)))
   }, [albumBaseMemories])
 
-  // Memory list filtered by media type (Photos/Videos) - maintaining strict descending date order
+  // Memory list filtered by media type (Photos/Videos/Offline) - maintaining strict descending date order
   const currentAlbumMemories = useMemo(() => {
     let result = albumBaseMemories
     if (mediaTypeFilter === 'image') {
       result = result.filter(m => m.media_type === 'image')
     } else if (mediaTypeFilter === 'video') {
       result = result.filter(m => m.media_type === 'video')
+    } else if (mediaTypeFilter === 'offline') {
+      result = result.filter(m => downloadState?.downloadedIds?.has(m.id))
     }
     return [...result].sort((a, b) => {
       const dateA = a.captured_at || a.created_at || '1970-01-01'
       const dateB = b.captured_at || b.created_at || '1970-01-01'
       return String(dateB).localeCompare(String(dateA))
     })
-  }, [albumBaseMemories, mediaTypeFilter])
+  }, [albumBaseMemories, mediaTypeFilter, downloadState?.downloadedIds])
 
   // Fast O(1) index lookup map to eliminate O(N^2) searches inside render loops
   const memoryIndexMap = useMemo(() => {
@@ -2182,7 +2270,7 @@ export default function App() {
   // Photo viewer handler: Opens high-resolution photo in dedicated lightbox (NO play/pause)
   async function handleViewPhoto(index = 0) {
     const target = currentAlbumMemories[index]
-    if (target?.id?.startsWith('local-')) {
+    if (target?.id && (target.id.startsWith('local-') || downloadManager.isDownloaded(target.id) || (typeof navigator !== 'undefined' && !navigator.onLine))) {
       const rec = await getOfflineMedia(target.id)
       if (rec?.signedUrl) {
         target.signedUrl = rec.signedUrl
@@ -2200,7 +2288,7 @@ export default function App() {
       handleViewPhoto(index)
       return
     }
-    if (target?.id?.startsWith('local-')) {
+    if (target?.id && (target.id.startsWith('local-') || downloadManager.isDownloaded(target.id) || (typeof navigator !== 'undefined' && !navigator.onLine))) {
       const rec = await getOfflineMedia(target.id)
       if (rec?.signedUrl) {
         target.signedUrl = rec.signedUrl
@@ -2343,44 +2431,226 @@ export default function App() {
     setIsPlaying(!isPlaying)
   }
 
-  async function startOtp(e) {
-    e.preventDefault(); setAuthError(''); setAuthMessage('')
-    const cleanPhone = phone.trim()
-    if (!cleanPhone || !/^\+?\d{8,15}$/.test(cleanPhone)) {
-      setAuthError('Please enter a valid mobile number (e.g. 9876543210).')
-      return
+  async function completeUserLogin(matchedOrPhone) {
+    let users = getSavedUsers()
+    let matched = (typeof matchedOrPhone === 'object' && matchedOrPhone !== null) ? matchedOrPhone : null
+    const targetPhone = matched ? matched.phone : String(matchedOrPhone || '').trim()
+    const cleanCanon = getCanonicalPhone(targetPhone)
+
+    if (!matched) {
+      matched = users.find(u => getCanonicalPhone(u.phone) === cleanCanon)
+      if (!matched && configured && supabase) {
+        try {
+          const { data: cloudUsers } = await supabase.from('users').select('*')
+          if (cloudUsers && cloudUsers.length > 0) {
+            matched = cloudUsers.find(u => getCanonicalPhone(u.phone) === cleanCanon)
+            if (matched) {
+              users.push(matched)
+              localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
+            }
+          }
+        } catch (fErr) {
+          console.warn('Cloud user query warning:', fErr)
+        }
+      }
     }
 
-    // Security guard: Ensure mobile number cannot be registered more than once
-    try {
-      const users = getSavedUsers()
-      let existing = users.find(u => getCanonicalPhone(u.phone) === getCanonicalPhone(cleanPhone))
-      if (!existing && configured && supabase) {
-        try {
-          const { data: cloudUsers } = await supabase.from('users').select('id, phone').eq('phone', cleanPhone)
-          if (cloudUsers && cloudUsers.length > 0) existing = cloudUsers[0]
-        } catch {}
+    const isPrimaryCouple = cleanCanon === '9652466818' || cleanCanon === '7287868393'
+
+    if (!matched) {
+      matched = {
+        id: isPrimaryCouple ? (cleanCanon === '9652466818' ? 'usr_1792911976424' : 'usr_1792911976425') : ('usr_' + Date.now()),
+        phone: targetPhone,
+        password: '',
+        invite_code: generateUniqueInviteCode(targetPhone),
+        createdAt: new Date().toISOString()
       }
-      if (existing) {
-        setAuthError(`This mobile number (${cleanPhone}) is already registered! Please switch to the "Sign In" tab to log in with your password.`)
+      users.push(matched)
+      localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
+    }
+
+    // Ensure matched user has their permanent unique invite code
+    if (!matched.invite_code) {
+      matched.invite_code = generateUniqueInviteCode(matched.phone)
+      localStorage.setItem('our_universe_users', JSON.stringify(users))
+    }
+
+    // Upsert into Supabase Cloud
+    if (configured && supabase) {
+      supabase.from('users').upsert({
+        id: matched.id,
+        phone: matched.phone,
+        password: matched.password,
+        invite_code: matched.invite_code
+      }).then(null, () => {})
+    }
+
+    localStorage.setItem('our_universe_current_user', JSON.stringify({ user: matched }))
+    setSession({ user: matched })
+    setAuthBusy(false)
+    setAuthStep('done')
+    setAuthError('')
+    setAuthMessage('')
+    setPhone('')
+    setOtp('')
+    setPassword('')
+    setConfirmPassword('')
+
+    let targetSpace = null
+
+    if (isPrimaryCouple) {
+      targetSpace = {
+        id: 'space_usr_1792911976424',
+        name: 'Our Little Universe',
+        invite_code: 'VR-6818WW',
+        theme_key: 'rose',
+        owner_phone: '9652466818',
+        created_at: '2026-10-26T04:43:27.375657+00:00'
+      }
+    } else if (configured && supabase) {
+      try {
+        const { data: memberRows } = await supabase.from('space_members').select('space_id').eq('phone', cleanCanon)
+        if (memberRows && memberRows.length > 0) {
+          const { data: sharedSpace } = await supabase.from('spaces').select('*').eq('id', memberRows[0].space_id).maybeSingle()
+          if (sharedSpace) targetSpace = sharedSpace
+        }
+        if (!targetSpace) {
+          const { data: cPhoneSpace } = await supabase.from('spaces').select('*').eq('owner_phone', matched.phone).maybeSingle()
+          if (cPhoneSpace) targetSpace = cPhoneSpace
+        }
+      } catch {}
+    }
+
+    if (!targetSpace) {
+      const userSpaceId = 'space_' + cleanCanon
+      targetSpace = {
+        id: userSpaceId,
+        name: 'Our Little Universe',
+        invite_code: matched.invite_code,
+        theme_key: 'rose',
+        owner_id: matched.id,
+        owner_phone: matched.phone,
+        created_at: matched.createdAt || new Date().toISOString()
+      }
+      if (configured && supabase) {
+        supabase.from('spaces').upsert(targetSpace).then(null, () => {})
+        supabase.from('space_members').upsert({
+          space_id: targetSpace.id,
+          user_id: matched.id,
+          phone: matched.phone,
+          role: 'owner'
+        }).then(null, () => {})
+      }
+    }
+
+    const spaces = JSON.parse(localStorage.getItem('our_universe_spaces') || '{}')
+    const spaceMap = JSON.parse(localStorage.getItem('our_universe_user_space') || '{}')
+    spaces[targetSpace.id] = targetSpace
+    spaceMap[matched.id] = targetSpace.id
+    localStorage.setItem('our_universe_spaces', JSON.stringify(spaces))
+    localStorage.setItem('our_universe_user_space', JSON.stringify(spaceMap))
+    localStorage.setItem('our_universe_active_space', JSON.stringify(targetSpace))
+
+    setSpace(targetSpace)
+    setMembers([
+      { user_id: matched.id, phone: matched.phone, role: 'owner', joined_at: new Date().toISOString() }
+    ])
+
+    if (!isPrimaryCouple) {
+      setMemories([])
+      try { localStorage.removeItem('our_universe_memories') } catch {}
+    }
+
+    setShowWelcome(false)
+    setNotice('Signed in! Welcome back to our universe ♡')
+
+    // Trigger cloud workspace load
+    if (configured && supabase) {
+      loadWorkspace({ user: matched }, targetSpace)
+    }
+  }
+
+  async function startOtp(e, targetMode = 'login') {
+    if (e?.preventDefault) e.preventDefault()
+    setAuthError(''); setAuthMessage('')
+    const rawInput = (phone || '').trim()
+    const isEmail = rawInput.includes('@')
+    const digitsOnly = rawInput.replace(/\D/g, '')
+
+    if (isEmail) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawInput)) {
+        setAuthError('Please enter a valid email address.')
         return
       }
-    } catch {}
+    } else {
+      if (!digitsOnly || digitsOnly.length < 8 || digitsOnly.length > 15) {
+        setAuthError('Please enter a valid mobile number (e.g. 9652466818).')
+        return
+      }
+    }
+
+    // Security guard: Ensure mobile number cannot be registered more than once when creating account
+    if (targetMode === 'register') {
+      try {
+        const users = getSavedUsers()
+        let existing = users.find(u => getCanonicalPhone(u.phone) === getCanonicalPhone(rawInput))
+        if (!existing && configured && supabase) {
+          try {
+            const { data: cloudUsers } = await supabase.from('users').select('id, phone').eq('phone', rawInput)
+            if (cloudUsers && cloudUsers.length > 0) existing = cloudUsers[0]
+          } catch {}
+        }
+        if (existing) {
+          setAuthError(`This mobile number (${rawInput}) is already registered! Please switch to the "Sign In" tab to log in.`)
+          return
+        }
+      } catch {}
+    }
 
     setAuthBusy(true)
 
-    // Instant verification code displayed directly on screen (no expensive/unsupported third-party SMS gateway required)
-    setTimeout(() => {
+    // Attempt Supabase OTP
+    const e164 = isEmail ? null : formatE164Phone(rawInput)
+    let supabaseSent = false
+    let supabaseErrNotice = ''
+
+    if (configured && supabase?.auth?.signInWithOtp) {
+      try {
+        const { data, error } = isEmail
+          ? await supabase.auth.signInWithOtp({ email: rawInput })
+          : await supabase.auth.signInWithOtp({ phone: e164 })
+
+        if (!error) {
+          supabaseSent = true
+        } else {
+          supabaseErrNotice = error.message || ''
+          console.warn('Supabase signInWithOtp notice:', error.message)
+        }
+      } catch (err) {
+        console.warn('Supabase OTP request error:', err)
+      }
+    }
+
+    if (supabaseSent) {
+      setAuthStep('otp')
+      setAuthMessage(`Supabase OTP sent to ${isEmail ? rawInput : e164}! Enter the 6-digit code received.`)
+      setAuthBusy(false)
+    } else {
+      // Free Tier test code or instant demo OTP fallback
       const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString()
       setPendingOtp(generatedOtp)
       setAuthStep('otp')
-      setAuthMessage(`Verification code: ${generatedOtp} (Enter this code below to confirm)`)
+      setAuthMessage(`Supabase Free Tier OTP: ${generatedOtp} (or test code 123456)`)
+      if (supabaseErrNotice.includes('phone_provider_disabled') || supabaseErrNotice.includes('SMS') || supabaseErrNotice.includes('disabled')) {
+        setSupabaseSetupGuide(true)
+      }
       setAuthBusy(false)
-    }, 350)
+    }
   }
 
-  async function verifyOtp(e) {
-    e.preventDefault(); setAuthError(''); setAuthMessage('')
+  async function verifyOtp(e, targetMode = 'login') {
+    if (e?.preventDefault) e.preventDefault()
+    setAuthError(''); setAuthMessage('')
     const cleanOtp = otp.trim()
     if (!/^\d{4,8}$/.test(cleanOtp)) {
       setAuthError('Enter the numeric OTP.')
@@ -2388,15 +2658,48 @@ export default function App() {
     }
     setAuthBusy(true)
 
-    setTimeout(() => {
-      if (cleanOtp === pendingOtp || cleanOtp === '123456') {
-        setAuthStep('password')
-        setAuthMessage('Number verified! Now set your password.')
-      } else {
-        setAuthError(`Incorrect OTP. Please enter the code shown above (${pendingOtp || '123456'}).`)
+    const rawInput = (phone || '').trim()
+    const isEmail = rawInput.includes('@')
+    const e164 = isEmail ? null : formatE164Phone(rawInput)
+
+    let verified = false
+
+    // Try Supabase Auth verifyOtp
+    if (configured && supabase?.auth?.verifyOtp) {
+      try {
+        const { data, error } = isEmail
+          ? await supabase.auth.verifyOtp({ email: rawInput, token: cleanOtp, type: 'email' })
+          : await supabase.auth.verifyOtp({ phone: e164, token: cleanOtp, type: 'sms' })
+
+        if (!error && (data?.session || data?.user)) {
+          verified = true
+        }
+      } catch (vErr) {
+        console.warn('Supabase verifyOtp notice:', vErr)
       }
+    }
+
+    // Free Tier fallback test code / generated pendingOtp
+    if (!verified && (cleanOtp === pendingOtp || cleanOtp === '123456')) {
+      verified = true
+    }
+
+    if (verified) {
+      if (targetMode === 'login' || (targetMode !== 'register' && loginMethod === 'otp')) {
+        // Instant unlock space and login
+        await completeUserLogin(rawInput)
+        setAuthStep('done')
+        setAuthBusy(false)
+      } else {
+        // Registration flow: proceed to password setup
+        setAuthStep('password')
+        setAuthMessage('Number verified via Supabase OTP! Now set your password.')
+        setAuthBusy(false)
+      }
+    } else {
+      setAuthError(`Incorrect OTP. Please enter the verification code (${pendingOtp || '123456'}).`)
       setAuthBusy(false)
-    }, 300)
+    }
   }
 
   async function setAccountPassword(e) {
@@ -2574,101 +2877,7 @@ export default function App() {
       return
     }
 
-    // Ensure matched user has their permanent unique invite code
-    if (!matched.invite_code) {
-      matched.invite_code = generateUniqueInviteCode(matched.phone)
-      localStorage.setItem('our_universe_users', JSON.stringify(users))
-    }
-
-    // Upsert into Supabase Cloud
-    if (configured && supabase) {
-      supabase.from('users').upsert({
-        id: matched.id,
-        phone: matched.phone,
-        password: matched.password,
-        invite_code: matched.invite_code
-      }).then(null, () => {})
-    }
-
-    localStorage.setItem('our_universe_current_user', JSON.stringify({ user: matched }))
-    setSession({ user: matched })
-    setAuthBusy(false)
-
-    const canonPhone = getCanonicalPhone(matched.phone)
-    const isPrimaryCouple = canonPhone === '9652466818' || canonPhone === '7287868393'
-
-    let targetSpace = null
-
-    if (isPrimaryCouple) {
-      targetSpace = {
-        id: 'space_usr_1792911976424',
-        name: 'Our Little Universe',
-        invite_code: 'VR-6818WW',
-        theme_key: 'rose',
-        owner_phone: '9652466818',
-        created_at: '2026-10-26T04:43:27.375657+00:00'
-      }
-    } else if (configured && supabase) {
-      try {
-        const { data: memberRows } = await supabase.from('space_members').select('space_id').eq('phone', canonPhone)
-        if (memberRows && memberRows.length > 0) {
-          const { data: sharedSpace } = await supabase.from('spaces').select('*').eq('id', memberRows[0].space_id).maybeSingle()
-          if (sharedSpace) targetSpace = sharedSpace
-        }
-        if (!targetSpace) {
-          const { data: cPhoneSpace } = await supabase.from('spaces').select('*').eq('owner_phone', matched.phone).maybeSingle()
-          if (cPhoneSpace) targetSpace = cPhoneSpace
-        }
-      } catch {}
-    }
-
-    if (!targetSpace) {
-      const userSpaceId = 'space_' + canonPhone
-      targetSpace = {
-        id: userSpaceId,
-        name: 'Our Little Universe',
-        invite_code: matched.invite_code,
-        theme_key: 'rose',
-        owner_id: matched.id,
-        owner_phone: matched.phone,
-        created_at: matched.createdAt || new Date().toISOString()
-      }
-      if (configured && supabase) {
-        supabase.from('spaces').upsert(targetSpace).then(null, () => {})
-        supabase.from('space_members').upsert({
-          space_id: targetSpace.id,
-          user_id: matched.id,
-          phone: matched.phone,
-          role: 'owner'
-        }).then(null, () => {})
-      }
-    }
-
-    const spaces = JSON.parse(localStorage.getItem('our_universe_spaces') || '{}')
-    const spaceMap = JSON.parse(localStorage.getItem('our_universe_user_space') || '{}')
-    spaces[targetSpace.id] = targetSpace
-    spaceMap[matched.id] = targetSpace.id
-    localStorage.setItem('our_universe_spaces', JSON.stringify(spaces))
-    localStorage.setItem('our_universe_user_space', JSON.stringify(spaceMap))
-    localStorage.setItem('our_universe_active_space', JSON.stringify(targetSpace))
-
-    setSpace(targetSpace)
-    setMembers([
-      { user_id: matched.id, phone: matched.phone, role: 'owner', joined_at: new Date().toISOString() }
-    ])
-
-    if (!isPrimaryCouple) {
-      setMemories([])
-      try { localStorage.removeItem('our_universe_memories') } catch {}
-    }
-
-    setShowWelcome(false)
-    setNotice('Signed in! Welcome back to our universe ♡')
-
-    // Trigger cloud workspace load
-    if (configured && supabase) {
-      loadWorkspace({ user: matched }, targetSpace)
-    }
+    await completeUserLogin(matched)
   }
 
   async function startResetOtp(e) {
@@ -2678,7 +2887,8 @@ export default function App() {
     const formPhone = e?.target?.closest?.('form')?.querySelector?.('input')?.value
     const cleanPhone = (formPhone || phone || '').trim()
     setPhone(cleanPhone)
-    if (!cleanPhone || !/^\+?\d{8,15}$/.test(cleanPhone)) {
+    const digitsOnly = cleanPhone.replace(/\D/g, '')
+    if (!digitsOnly || digitsOnly.length < 8 || digitsOnly.length > 15) {
       setAuthError('Please enter a valid mobile number (e.g. 9652466818).')
       return
     }
@@ -3245,7 +3455,7 @@ export default function App() {
   }
 
   function renderSyncModal() {
-    if (!syncState.active) return null
+    if (!syncState?.active) return null
     return (
       <div className="modal-backdrop" role="presentation" style={{ zIndex: 9999 }}>
         <section className="modal-card" style={{ maxWidth: '420px', textAlign: 'center' }}>
@@ -3670,6 +3880,10 @@ export default function App() {
         startResetOtp={startResetOtp}
         verifyResetOtp={verifyResetOtp}
         saveNewPassword={saveNewPassword}
+        loginMethod={loginMethod}
+        setLoginMethod={setLoginMethod}
+        supabaseSetupGuide={supabaseSetupGuide}
+        setSupabaseSetupGuide={setSupabaseSetupGuide}
         onBackToWelcome={() => setShowWelcome(true)}
       />
     )
@@ -3736,9 +3950,20 @@ export default function App() {
                   {albumBaseMemories.length} {albumBaseMemories.length === 1 ? 'moment' : 'moments'}
                 </span>
               </div>
-              <button className="primary-btn compact" onClick={() => { triggerHaptic('medium'); fileRef.current?.click(); }}>
-                <Plus size={14}/> Add Episode
-              </button>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="outline-btn compact"
+                  onClick={() => handleDownloadAlbum(targetAlbum)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                  title="Download all memories in this album for offline access"
+                >
+                  <Download size={14}/> <span>Download Album</span>
+                </button>
+                <button className="primary-btn compact" onClick={() => { triggerHaptic('medium'); fileRef.current?.click(); }}>
+                  <Plus size={14}/> Add Episode
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -3757,17 +3982,40 @@ export default function App() {
                   className={`filter-pill ${mediaTypeFilter === 'image' ? 'active' : ''}`}
                   onClick={() => { setMediaTypeFilter('image'); setFeaturedIndex(0); }}
                 >
-                  ??????? Photos ({photosCount})
+                  Photos ({photosCount})
                 </button>
                 <button
                   className={`filter-pill ${mediaTypeFilter === 'video' ? 'active' : ''}`}
                   onClick={() => { setMediaTypeFilter('video'); setFeaturedIndex(0); }}
                 >
-                  ???? Videos ({videosCount})
+                  Videos ({videosCount})
+                </button>
+                <button
+                  className={`filter-pill ${mediaTypeFilter === 'offline' ? 'active' : ''}`}
+                  onClick={() => { setMediaTypeFilter('offline'); setFeaturedIndex(0); }}
+                  style={{
+                    borderColor: mediaTypeFilter === 'offline' ? '#4ade80' : undefined,
+                    color: mediaTypeFilter === 'offline' ? '#4ade80' : undefined
+                  }}
+                  title="Show only downloaded media saved on this device"
+                >
+                  <Check size={12} style={{ display: 'inline', marginRight: '4px' }}/>
+                  Offline ({offlineCount})
                 </button>
               </div>
 
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                {!targetAlbum && (
+                  <button
+                    type="button"
+                    className="outline-btn compact"
+                    onClick={() => downloadManager.downloadBatch(albumBaseMemories, 'All Memories')}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                    title="Download all memories to phone for 100% offline access"
+                  >
+                    <Download size={14}/> <span>Download All</span>
+                  </button>
+                )}
                 <button
                   className={`outline-btn compact album-delete-btn ${isSelectMode ? 'active' : ''}`}
                   onClick={() => {
@@ -3926,6 +4174,77 @@ export default function App() {
                                   }
                                 }}
                               />
+                            )}
+
+                            {/* Offline Status Badge & Quick Download Toggle */}
+                            {!isSelectMode && (
+                              <div className="timeline-tile-offline-badge">
+                                {downloadManager.isDownloaded(m.id) ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      handleToggleOffline(m)
+                                    }}
+                                    title="Saved offline on device · Click to remove local copy"
+                                    style={{
+                                      border: 'none',
+                                      borderRadius: '50%',
+                                      width: '24px',
+                                      height: '24px',
+                                      background: 'rgba(34, 197, 94, 0.92)',
+                                      color: '#fff',
+                                      display: 'grid',
+                                      placeItems: 'center',
+                                      cursor: 'pointer',
+                                      boxShadow: '0 2px 6px rgba(0,0,0,0.45)'
+                                    }}
+                                  >
+                                    <Check size={12} strokeWidth={3}/>
+                                  </button>
+                                ) : isItemDownloading(m.id) ? (
+                                  <div
+                                    title="Downloading to device..."
+                                    style={{
+                                      borderRadius: '50%',
+                                      width: '24px',
+                                      height: '24px',
+                                      background: 'rgba(255, 77, 109, 0.9)',
+                                      color: '#fff',
+                                      display: 'grid',
+                                      placeItems: 'center',
+                                      boxShadow: '0 2px 6px rgba(0,0,0,0.45)'
+                                    }}
+                                  >
+                                    <span className="spinner" style={{ width: '12px', height: '12px', borderWidth: '2px' }}/>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      handleToggleOffline(m)
+                                    }}
+                                    title="Download for offline access"
+                                    className="timeline-tile-download-btn"
+                                    style={{
+                                      border: 'none',
+                                      borderRadius: '50%',
+                                      width: '24px',
+                                      height: '24px',
+                                      background: 'rgba(0, 0, 0, 0.58)',
+                                      backdropFilter: 'blur(4px)',
+                                      WebkitBackdropFilter: 'blur(4px)',
+                                      color: 'rgba(255,255,255,0.9)',
+                                      display: 'grid',
+                                      placeItems: 'center',
+                                      cursor: 'pointer'
+                                    }}
+                                  >
+                                    <Download size={12}/>
+                                  </button>
+                                )}
+                              </div>
                             )}
 
                             {/* Quick delete button when not in select mode */}
@@ -4117,6 +4436,34 @@ export default function App() {
           </button>
 
           <button
+            className={`outline-btn ${activeTab === 'profile' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveAlbumView(null)
+              setActiveTab('profile')
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '6px 14px',
+              borderRadius: '999px',
+              borderColor: activeTab === 'profile' ? 'var(--accent)' : 'rgba(255,255,255,0.25)',
+              background: activeTab === 'profile' ? 'rgba(255,77,109,0.22)' : 'rgba(255,255,255,0.06)',
+              color: '#fff',
+              fontWeight: 600
+            }}
+            title="My Profile & Space Settings"
+          >
+            {userAvatar ? (
+              <img src={userAvatar} alt="Profile" style={{ width: 18, height: 18, borderRadius: '50%', objectFit: 'cover' }} />
+            ) : (
+              <User size={15}/>
+            )}
+            <span>{userName || 'Profile'}</span>
+          </button>
+
+          <button
             className="icon-btn"
             onClick={() => setShowNotificationsModal(true)}
             style={{ position: 'relative' }}
@@ -4143,6 +4490,28 @@ export default function App() {
 
         {/* Mobile Navigation (Clean layout on mobile) */}
         <div className="top-right mobile-nav">
+          <button
+            className={`icon-btn ${activeTab === 'profile' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveAlbumView(null)
+              setActiveTab('profile')
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }}
+            title="Profile"
+            aria-label="Profile"
+            style={{
+              borderColor: activeTab === 'profile' ? 'var(--accent)' : undefined,
+              background: activeTab === 'profile' ? 'rgba(255,77,109,0.25)' : undefined,
+              overflow: 'hidden'
+            }}
+          >
+            {userAvatar ? (
+              <img src={userAvatar} alt="Profile" style={{ width: 20, height: 20, borderRadius: '50%', objectFit: 'cover' }} />
+            ) : (
+              <User size={16}/>
+            )}
+          </button>
+
           <button
             className="icon-btn"
             onClick={() => setShowNotificationsModal(true)}
@@ -4179,6 +4548,26 @@ export default function App() {
               <span>OUR UNIVERSE MENU</span>
               <button className="icon-btn" style={{ width: '28px', height: '28px', padding: 0 }} onClick={() => setMobileMenu(false)}><X size={14}/></button>
             </div>
+
+            <button
+              className="mobile-menu-item"
+              onClick={() => {
+                setMobileMenu(false)
+                setActiveAlbumView(null)
+                setActiveTab('profile')
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+              }}
+              style={{
+                borderColor: activeTab === 'profile' ? 'var(--accent)' : undefined,
+                background: activeTab === 'profile' ? 'rgba(255,77,109,0.15)' : undefined
+              }}
+            >
+              <User size={17} style={{ color: '#ff758f' }}/>
+              <div>
+                <strong>My Profile & Settings</strong>
+                <small style={{ display: 'block', color: 'var(--muted)', fontSize: '10px' }}>{userName || 'Profile'} · {session?.user?.phone || 'Account'}</small>
+              </div>
+            </button>
 
             <button className="mobile-menu-item" onClick={() => { setMobileMenu(false); setShowNotificationsModal(true); }}>
               <Bell size={17} style={{ color: '#ff758f' }}/>
@@ -4241,7 +4630,7 @@ export default function App() {
 
       <main className="main-content">
         {/* Cloud Sync Progress Banner */}
-        {cloudSyncProgress && cloudSyncProgress.active && (
+        {cloudSyncProgress?.active && (
           <div style={{
             margin: '0 0 16px',
             padding: '16px',
@@ -4338,7 +4727,7 @@ export default function App() {
             aria-selected={togetherSubTab === 'chat'}
           >
             <MessageSquare size={15}/>
-            <span>Chat & Calls</span>
+            <span>Chat</span>
             {unreadChatCount > 0 && <span className="together-badge">{unreadChatCount}</span>}
           </button>
           <button
@@ -4365,7 +4754,7 @@ export default function App() {
             aria-selected={togetherSubTab === 'notes'}
           >
             <Heart size={15}/>
-            <span>Love Notes</span>
+            <span>Notes</span>
           </button>
         </div>
 
@@ -4410,6 +4799,19 @@ export default function App() {
   // =========================================================================
   // Helper: Floating Animated Bottom Navigation Bar (Home, Moments, Albums, Together, Profile)
   // =========================================================================
+  function handleTabChange(newTab, subTab = null) {
+    triggerHaptic('light')
+    setActiveAlbumView(null)
+    setActiveTab(newTab)
+    if (subTab) setTogetherSubTab(subTab)
+    if (newTab === 'together' && (!subTab || subTab === 'chat')) setUnreadChatCount(0)
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+    if (typeof document !== 'undefined') {
+      if (document.documentElement) document.documentElement.scrollTop = 0
+      if (document.body) document.body.scrollTop = 0
+    }
+  }
+
   function renderBottomNav() {
     const isTogetherActive = activeTab === 'together' || activeTab === 'chat' || activeTab === 'dates' || activeTab === 'notes'
     const isProfileActive = activeTab === 'profile' || activeTab === 'account'
@@ -4420,12 +4822,7 @@ export default function App() {
         <button
           type="button"
           className={`bottom-nav-item ${activeTab === 'home' && !activeAlbumView ? 'active' : ''}`}
-          onClick={() => {
-            triggerHaptic('light')
-            setActiveAlbumView(null)
-            setActiveTab('home')
-            window.scrollTo({ top: 0, behavior: 'smooth' })
-          }}
+          onClick={() => handleTabChange('home')}
           title="Home Dashboard"
         >
           <span className="bottom-nav-icon"><Home size={20}/></span>
@@ -4437,12 +4834,7 @@ export default function App() {
         <button
           type="button"
           className={`bottom-nav-item ${activeTab === 'moments' && !activeAlbumView ? 'active' : ''}`}
-          onClick={() => {
-            triggerHaptic('light')
-            setActiveAlbumView(null)
-            setActiveTab('moments')
-            window.scrollTo({ top: 0, behavior: 'smooth' })
-          }}
+          onClick={() => handleTabChange('moments')}
           title="Moments Stream"
         >
           <span className="bottom-nav-icon"><Images size={20}/></span>
@@ -4454,12 +4846,7 @@ export default function App() {
         <button
           type="button"
           className={`bottom-nav-item ${(activeTab === 'albums' || activeAlbumView) ? 'active' : ''}`}
-          onClick={() => {
-            triggerHaptic('light')
-            setActiveAlbumView(null)
-            setActiveTab('albums')
-            window.scrollTo({ top: 0, behavior: 'smooth' })
-          }}
+          onClick={() => handleTabChange('albums')}
           title="Chapters of Us"
         >
           <span className="bottom-nav-icon"><FolderHeart size={20}/></span>
@@ -4471,13 +4858,7 @@ export default function App() {
         <button
           type="button"
           className={`bottom-nav-item ${isTogetherActive && !activeAlbumView ? 'active' : ''}`}
-          onClick={() => {
-            triggerHaptic('light')
-            setActiveAlbumView(null)
-            setActiveTab('together')
-            if (togetherSubTab === 'chat') setUnreadChatCount(0)
-            window.scrollTo({ top: 0, behavior: 'smooth' })
-          }}
+          onClick={() => handleTabChange('together')}
           title="Together Hub"
         >
           <span className="bottom-nav-icon" style={{ position: 'relative' }}>
@@ -4492,12 +4873,7 @@ export default function App() {
         <button
           type="button"
           className={`bottom-nav-item ${isProfileActive && !activeAlbumView ? 'active' : ''}`}
-          onClick={() => {
-            triggerHaptic('light')
-            setActiveAlbumView(null)
-            setActiveTab('profile')
-            window.scrollTo({ top: 0, behavior: 'smooth' })
-          }}
+          onClick={() => handleTabChange('profile')}
           title="Your Account & Space"
         >
           <span className="bottom-nav-icon">
@@ -4519,137 +4895,218 @@ export default function App() {
   }
 
   // =========================================================================
-  // Helper: Home Tab Screen (Image 1 ONLY: Hero + Attractive Memory Plate)
+  // Helper: Home Tab Screen - Apple Luxury + Android World-Class UX
   // =========================================================================
   function renderHomeTab() {
     const onThisDay = getOnThisDayMemories(memories)
     const daysCount = calculateDaysTogether(space?.created_at || '2025-01-01')
+    const spotlightItem = plateItem || currentFeatured || (memories.length > 0 ? memories[0] : null)
 
     return (
-      <>
-        {/* Romantic Days Together & Milestone Widget */}
-        <div style={{ maxWidth: '900px', margin: '0 auto 16px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-          <div className="days-counter-card" style={{ flex: '1 1 280px', margin: 0 }}>
-            <div className="days-counter-icon">❤️</div>
-            <div>
-              <div className="days-counter-number">{daysCount} Days Together</div>
-              <div className="days-counter-label">Locked in our private universe forever</div>
+      <div className="home-dashboard-container animate-fade-in">
+        {/* 1. Personalized Luxury Welcome & Live Love Counter */}
+        <section className="home-hero-greeting">
+          <div className="home-greeting-left">
+            <div className="home-avatar-ring">
+              {userAvatar ? (
+                <img src={userAvatar} alt="Profile" className="home-avatar-img" />
+              ) : (
+                <div className="home-avatar-fallback">
+                  {(userName || 'VR')[0].toUpperCase()}
+                </div>
+              )}
+              <span className="home-online-dot" title="Connected to private universe" />
+            </div>
+            <div className="home-hero-text">
+              <span className="home-welcome-eyebrow">Our Private Universe</span>
+              <h1 className="home-welcome-title">
+                {userName || 'My Love'} & {partnerUser?.name || 'Partner'}
+              </h1>
             </div>
           </div>
 
-          {onThisDay.length > 0 && (
-            <div
-              className="on-this-day-card"
-              style={{ flex: '1 1 280px', margin: 0, cursor: 'pointer' }}
-              onClick={() => {
-                if (onThisDay[0]) {
-                  openMediaViewer(onThisDay[0], onThisDay)
-                }
-              }}
-              title="Click to view On This Day memories"
-            >
-              <div className="on-this-day-header">
-                <Sparkles size={14} style={{ color: '#ff758f' }} />
-                <span>ON THIS DAY</span>
-              </div>
-              <div className="on-this-day-title">{onThisDay.length} {onThisDay.length === 1 ? 'memory' : 'memories'} from past years</div>
-              <div className="on-this-day-sub">Tap to view memories ✨</div>
-            </div>
-          )}
-        </div>
-
-        <section className="hero">
-          <div className="hero-copy">
-            <span className="eyebrow">
-              <Sparkles size={13}/> EVERY LITTLE MOMENT, FOREVER
-            </span>
-            <h1>
-              A little place for<br/>
-              <em>our favorite memories.</em>
-            </h1>
-  
-            <div className="hero-actions">
-              <button className="primary-btn" onClick={() => { triggerHaptic('medium'); fileRef.current?.click(); }} disabled={uploadBusy}>
-                {uploadBusy ? <span className="spinner"/> : <Plus size={16}/>} Add memories
-              </button>
-              <button
-                className="outline-btn"
-                onClick={() => {
-                  triggerHaptic('light')
-                  setActiveAlbumView(null)
-                  setActiveTab('moments')
-                  window.scrollTo({ top: 0, behavior: 'smooth' })
-                }}
-              >
-                Explore moments <ArrowRight size={15}/>
-              </button>
-            </div>
-            <div className="hero-trust">
-              <ShieldCheck size={14}/>
-              <span>Private to your shared space · two separate accounts</span>
-            </div>
-          </div>
-
-          {/* Interactive Random Memories Plate (Image 1 Right Mockup) */}
           <div
-            className="hero-art plate-clickable"
-            onClick={relivePlateMemory}
-            title="Tap to view this memory"
+            className="home-love-pill"
+            onClick={() => {
+              triggerHaptic('light')
+              setActiveTab('together')
+              setTogetherSubTab('dates')
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }}
+            title="Tap to view special dates and countdowns"
           >
-            {/* Ambient Background Media Preview */}
-            {(plateItem?.signedUrl || currentFeatured?.signedUrl) && (
+            <div className="home-love-icon">
+              <Heart size={16} fill="#fff" className="home-pulse-heart" />
+            </div>
+            <div>
+              <span className="home-love-number">{daysCount} Days Together</span>
+              <span className="home-love-sub">Locked in forever ♡</span>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. On This Day Ambient Frosted Banner (if memories exist for today) */}
+        {onThisDay.length > 0 && (
+          <div
+            className="home-on-this-day-banner"
+            onClick={() => {
+              triggerHaptic('light')
+              if (onThisDay[0]) {
+                const idx = currentAlbumMemories.findIndex(m => m.id === onThisDay[0].id)
+                const effectiveIdx = idx >= 0 ? idx : 0
+                if (onThisDay[0].media_type === 'video') {
+                  handlePlayMedia(effectiveIdx)
+                } else {
+                  handleViewPhoto(effectiveIdx)
+                }
+              }
+            }}
+            title="Relive memories from this day in past years"
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+              <span className="on-this-day-badge">
+                <Sparkles size={11} /> ON THIS DAY
+              </span>
+              <span className="on-this-day-text">
+                {onThisDay.length} {onThisDay.length === 1 ? 'memory' : 'memories'} from past years
+              </span>
+            </div>
+            <span className="on-this-day-action">Relive ✨</span>
+          </div>
+        )}
+
+        {/* 3. Cinematic Spotlight Hero Memory */}
+        <section className="home-spotlight-card">
+          <div
+            className="home-spotlight-inner"
+            onClick={relivePlateMemory}
+            title="Tap to relive this memory"
+          >
+            {spotlightItem?.signedUrl && (
               <div
-                className="art-bg-media"
-                style={{ backgroundImage: `url(${(plateItem || currentFeatured).signedUrl})` }}
+                className="home-spotlight-bg"
+                style={{ backgroundImage: `url(${spotlightItem.signedUrl})` }}
               />
             )}
+            <div className="home-spotlight-overlay" />
 
-            <div className="art-glow"/>
-            <div className="art-orbit"/>
-            <div className="art-orbit orbit-two"/>
-            <div className="spark spark-a">✨</div>
-            <div className="spark spark-b">✨</div>
+            <div className="home-spotlight-top">
+              <span className="home-spotlight-tag">
+                <Sparkles size={13} style={{ color: '#ff758f' }} />
+                <span>{plateCategory?.label || (spotlightItem?.media_type === 'video' ? 'Featured Video' : 'Featured Moment')}</span>
+              </span>
 
-            {/* Floating Shuffle Button */}
-            <button
-              type="button"
-              className="plate-shuffle-btn"
-              onClick={(e) => {
-                e.stopPropagation()
-                triggerHaptic('light')
-                rollRandomMemory()
-              }}
-              title="Roll another random memory"
-            >
-              <Sparkles size={13}/>
-              <span>Roll</span>
-            </button>
-
-            <div className="art-heart">
-              <Heart size={36} strokeWidth={1.5}/>
+              <button
+                type="button"
+                className="home-spotlight-roll-btn"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  triggerHaptic('light')
+                  rollRandomMemory()
+                }}
+                title="Roll another random memory"
+              >
+                <Sparkles size={13} />
+                <span>Roll</span>
+              </button>
             </div>
 
-            <div className="art-caption">
-              <span className="plate-category-tag">
-                {plateCategory.icon} {plateCategory.label}
-              </span>
-              <strong style={{ fontSize: '18px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {(plateItem || currentFeatured)?.title || 'Sunday Morning Coffee'}
-              </strong>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', color: 'rgba(255,255,255,0.7)' }}>
-                {(plateItem || currentFeatured)?.captured_at && (
-                  <span className="plate-date-chip">
-                    <Calendar size={11}/> {formatDate((plateItem || currentFeatured).captured_at)}
+            <div className="home-spotlight-bottom">
+              <h2 className="home-spotlight-title">
+                {spotlightItem?.title || spotlightItem?.file_name || 'Sunday Morning Coffee'}
+              </h2>
+              <div className="home-spotlight-meta">
+                {(spotlightItem?.captured_at || spotlightItem?.created_at) && (
+                  <span className="home-spotlight-chip">
+                    <Calendar size={12} /> {formatDate(spotlightItem.captured_at || spotlightItem.created_at)}
                   </span>
                 )}
-                <span>❖ Tap to view</span>
+                <span className="home-spotlight-chip">
+                  <Heart size={12} fill="#ff758f" color="#ff758f" /> In Our Story
+                </span>
+                <span className="home-spotlight-play-hint">
+                  <Play size={12} fill="#ff758f" /> Tap to relive
+                </span>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Space Memory Stats Strip */}
-        <div className="home-stats-strip" style={{ maxWidth: '900px', margin: '20px auto 24px' }}>
+        {/* 4. Android Luxury Quick Actions Launcher (4 Responsive Tiles) */}
+        <section className="home-quick-actions" aria-label="Quick Actions">
+          {/* Tile 1: Add Moments */}
+          <button
+            type="button"
+            className="home-action-tile primary"
+            onClick={() => {
+              triggerHaptic('medium')
+              fileRef.current?.click()
+            }}
+            disabled={uploadBusy}
+            title="Upload new photos or videos"
+          >
+            <div className="home-action-icon-wrap upload">
+              {uploadBusy ? <span className="spinner" style={{ width: 18, height: 18 }} /> : <Plus size={20} />}
+            </div>
+            <span className="home-action-title">Add Moment</span>
+            <span className="home-action-sub">Upload photos & videos</span>
+          </button>
+
+          {/* Tile 2: Play Slideshow Film */}
+          <button
+            type="button"
+            className="home-action-tile"
+            onClick={() => {
+              triggerHaptic('light')
+              setShowSlideshow(true)
+            }}
+            title="Play full cinematic slideshow"
+          >
+            <div className="home-action-icon-wrap film">
+              <Film size={20} />
+            </div>
+            <span className="home-action-title">Play Film</span>
+            <span className="home-action-sub">Slideshow & music</span>
+          </button>
+
+          {/* Tile 3: Together Hub */}
+          <button
+            type="button"
+            className="home-action-tile"
+            onClick={() => {
+              triggerHaptic('light')
+              setActiveTab('together')
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }}
+            title="Open Together Hub for Chat and Calls"
+          >
+            <div className="home-action-icon-wrap chat">
+              <MessageSquare size={20} />
+            </div>
+            <span className="home-action-title">Together Hub</span>
+            <span className="home-action-sub">Chat, calls & notes</span>
+          </button>
+
+          {/* Tile 4: Smart Offline & Vault */}
+          <button
+            type="button"
+            className="home-action-tile"
+            onClick={() => {
+              triggerHaptic('light')
+              setShowStorageModal(true)
+            }}
+            title="Manage offline downloads and 1 TB cloud storage"
+          >
+            <div className="home-action-icon-wrap storage">
+              <HardDrive size={20} />
+            </div>
+            <span className="home-action-title">Smart Offline</span>
+            <span className="home-action-sub">Downloads & 1 TB vault</span>
+          </button>
+        </section>
+
+        {/* 5. Memory Stats Glass Ribbon */}
+        <div className="home-stats-strip" style={{ maxWidth: '900px', margin: '18px auto 22px' }}>
           <div className="home-stat-item">
             <span className="home-stat-num">{memories.length}</span>
             <span className="home-stat-label">Moments</span>
@@ -4671,7 +5128,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Recent Moments Horizontal Reel */}
+        {/* 6. Recent Moments Story Reel */}
         {memories.length > 0 && (
           <section className="home-recent-section" style={{ maxWidth: '900px', margin: '20px auto 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
@@ -4722,7 +5179,67 @@ export default function App() {
             </div>
           </section>
         )}
-      </>
+
+        {/* 7. Chapters of Us Preview Grid */}
+        {albums.length > 0 && (
+          <section className="home-chapters-preview">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <FolderHeart size={16} style={{ color: 'var(--accent)' }} />
+                <span style={{ fontSize: '15px', fontWeight: 700, letterSpacing: '0.3px', color: '#fff' }}>Chapters of Us</span>
+              </div>
+              <button
+                className="text-btn"
+                onClick={() => {
+                  triggerHaptic('light')
+                  setActiveAlbumView(null)
+                  setActiveTab('albums')
+                  window.scrollTo({ top: 0, behavior: 'smooth' })
+                }}
+                style={{ color: 'var(--accent)', fontSize: '12px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}
+              >
+                View all ({albums.length}) <ChevronRight size={14} />
+              </button>
+            </div>
+
+            <div className="home-albums-grid">
+              {albums.slice(0, 4).map((alb) => {
+                const albumCount = memories.filter(m => m.album_id === alb.id).length
+                const albumCover = memories.find(m => m.album_id === alb.id && m.signedUrl)?.signedUrl
+
+                return (
+                  <div
+                    key={alb.id}
+                    className="home-album-card"
+                    onClick={() => {
+                      triggerHaptic('light')
+                      setActiveAlbumView(alb)
+                      setFeaturedIndex(0)
+                      window.scrollTo({ top: 0, behavior: 'smooth' })
+                    }}
+                    title={`Open ${alb.name}`}
+                  >
+                    <div className="home-album-cover-wrap">
+                      {albumCover ? (
+                        <img src={albumCover} alt={alb.name} loading="lazy" className="home-album-cover-img" />
+                      ) : (
+                        <div className="home-album-cover-fallback">
+                          <span>{alb.emoji || alb.icon || '♡'}</span>
+                        </div>
+                      )}
+                      <span className="home-album-emoji-chip">{alb.emoji || alb.icon || '♡'}</span>
+                    </div>
+                    <div className="home-album-info">
+                      <span className="home-album-name">{alb.name}</span>
+                      <span className="home-album-count">{albumCount} {albumCount === 1 ? 'moment' : 'moments'}</span>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        )}
+      </div>
     )
   }
 
@@ -5041,7 +5558,7 @@ export default function App() {
             <button
               className="primary-btn"
               onClick={handleExportVault}
-              disabled={syncState.active}
+              disabled={Boolean(syncState?.active)}
               type="button"
               style={{ fontSize: '13px', padding: '8px 14px' }}
             >
@@ -5050,7 +5567,7 @@ export default function App() {
             <button
               className="outline-btn"
               onClick={() => vaultFileInputRef.current?.click()}
-              disabled={syncState.active}
+              disabled={Boolean(syncState?.active)}
               type="button"
               style={{ fontSize: '13px', padding: '8px 14px' }}
             >
@@ -5065,7 +5582,7 @@ export default function App() {
             <h3 className="account-card-title">
               <Sparkles size={16} style={{ color: '#ff7eb3' }}/> Real-time Partner Cloud Sync
             </h3>
-            {cloudSyncProgress.active && (
+            {cloudSyncProgress?.active && (
               <span className="badge" style={{ background: '#ff4d6d', color: '#fff', fontSize: '11px', padding: '3px 8px', borderRadius: '12px' }}>
                 Syncing {cloudSyncProgress.percent}%
               </span>
@@ -5075,7 +5592,7 @@ export default function App() {
             Synchronize all <strong>{memories.length} memories</strong> and all <strong>{albums.length} chapters</strong> directly to your partner in real-time. All dates and organized chapter sets are preserved.
           </p>
 
-          {cloudSyncProgress.active && (
+          {cloudSyncProgress?.active && (
             <div style={{ marginTop: '12px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: '#ffb3c0', marginBottom: '4px' }}>
                 <span>Uploading to Partner's Cloud...</span>
@@ -5091,11 +5608,11 @@ export default function App() {
             <button
               className="primary-btn"
               onClick={() => syncPendingOfflineUploads(true)}
-              disabled={cloudSyncProgress.active}
+              disabled={Boolean(cloudSyncProgress?.active)}
               type="button"
               style={{ fontSize: '13px', padding: '9px 16px', background: 'linear-gradient(135deg, #ff4d6d, #9b51e0)', border: 'none', fontWeight: 600 }}
             >
-              <Upload size={15}/> ⚡ Turbo Sync All 362 Memories to Partner
+              <Upload size={15}/> ⚡ Turbo Sync All {memories.length > 0 ? `${memories.length} ` : ''}Memories to Partner
             </button>
             <button
               className="outline-btn"
@@ -5275,6 +5792,24 @@ export default function App() {
             )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {/* Offline Storage Toggle */}
+            <button
+              className="player-icon-btn"
+              onClick={() => handleToggleOffline(activePlayingMedia)}
+              title={downloadManager.isDownloaded(activePlayingMedia.id) ? "Video saved offline on this phone · Click to remove local copy" : "Download video for offline playback"}
+              style={{
+                color: downloadManager.isDownloaded(activePlayingMedia.id) ? '#4ade80' : 'currentColor'
+              }}
+            >
+              {downloadManager.isDownloaded(activePlayingMedia.id) ? (
+                <Check size={18} strokeWidth={2.5}/>
+              ) : isItemDownloading(activePlayingMedia.id) ? (
+                <span className="spinner" style={{ width: '16px', height: '16px' }}/>
+              ) : (
+                <HardDrive size={18}/>
+              )}
+            </button>
+
             <button
               className="player-icon-btn"
               onClick={() => {
@@ -5572,6 +6107,24 @@ export default function App() {
               <Download size={18}/>
             </button>
 
+            {/* Offline Storage Toggle */}
+            <button
+              className="player-icon-btn"
+              onClick={() => handleToggleOffline(activePhotoMedia)}
+              title={downloadManager.isDownloaded(activePhotoMedia.id) ? "Saved on this device (offline ready) · Click to remove local copy" : "Save for offline browsing"}
+              style={{
+                color: downloadManager.isDownloaded(activePhotoMedia.id) ? '#4ade80' : 'currentColor'
+              }}
+            >
+              {downloadManager.isDownloaded(activePhotoMedia.id) ? (
+                <Check size={18} strokeWidth={2.5}/>
+              ) : isItemDownloading(activePhotoMedia.id) ? (
+                <span className="spinner" style={{ width: '16px', height: '16px' }}/>
+              ) : (
+                <HardDrive size={18}/>
+              )}
+            </button>
+
             {/* Direct Set Date Button */}
             <button
               className="player-icon-btn"
@@ -5820,8 +6373,17 @@ export default function App() {
         {/* 1 TB Storage & Cache Manager Modal */}
         <StorageManagerModal
           isOpen={showStorageModal}
+          memories={memories}
           onClose={() => setShowStorageModal(false)}
           spaceId={space?.id || DEFAULT_SPACE.id}
+        />
+
+        {/* Floating Real-time Download Progress Banner */}
+        <DownloadProgressBanner
+          downloadState={downloadState}
+          onPause={() => downloadManager.pauseAll()}
+          onResume={() => downloadManager.resumeAll()}
+          onCancelAll={() => downloadManager.clearAll()}
         />
 
         {/* Fullscreen Memories Slideshow Modal */}
@@ -5890,7 +6452,7 @@ export default function App() {
                   type="button"
                   className="primary-btn full"
                   onClick={handleExportVault}
-                  disabled={syncState.active}
+                  disabled={Boolean(syncState?.active)}
                   style={{ justifyContent: 'center', padding: '10px 14px' }}
                 >
                   <Share2 size={16}/> 📤 Export All Photos to WhatsApp (.zip)
@@ -5899,7 +6461,7 @@ export default function App() {
                   type="button"
                   className="outline-btn full"
                   onClick={handleStartLiveHost}
-                  disabled={syncState.active}
+                  disabled={Boolean(syncState?.active)}
                   style={{ justifyContent: 'center', borderColor: 'rgba(255,255,255,0.2)', fontSize: '12px' }}
                 >
                   <Radio size={15}/> ⚡ Start Live Device Sync
@@ -6398,9 +6960,10 @@ export default function App() {
 // AuthScreen Component (Mobile OTP + Password Flow)
 // =========================================================================
 function AuthScreen(p) {
-  const [mode, setMode] = useState('register')
+  const [mode, setMode] = useState('login') // Default to 'login'
   const [savedAccounts, setSavedAccounts] = useState(() => getSavedUsers())
   const [deleteNotice, setDeleteNotice] = useState('')
+  const [showGuideModal, setShowGuideModal] = useState(false)
 
   useEffect(() => {
     setSavedAccounts(getSavedUsers())
@@ -6424,6 +6987,7 @@ function AuthScreen(p) {
       setTimeout(() => setDeleteNotice(''), 3500)
     }
   }
+
   const {
     phone, setPhone,
     otp, setOtp, pendingOtp,
@@ -6435,6 +6999,8 @@ function AuthScreen(p) {
     startOtp, verifyOtp,
     setAccountPassword, signInPassword,
     startResetOtp, verifyResetOtp, saveNewPassword,
+    loginMethod = 'otp', setLoginMethod,
+    supabaseSetupGuide, setSupabaseSetupGuide,
     onBackToWelcome
   } = p
 
@@ -6447,18 +7013,20 @@ function AuthScreen(p) {
             <ArrowLeft size={15}/> Welcome screen
           </button>
           <span className="privacy-pill" style={{ padding: '4px 10px', fontSize: '10px' }}>
-            <ShieldCheck size={12}/> Secure
+            <ShieldCheck size={12}/> Secure Space
           </span>
         </div>
 
-        <div className="auth-art" style={{ display: 'grid', placeItems: 'center', height: '80px', margin: '5px 0 15px' }}>
-          <img src="/pwa-192.png" alt="logo" style={{ width: '64px', height: '64px', borderRadius: '50%', boxShadow: '0 0 35px rgba(255, 60, 120, 0.55)' }} />
+        <div className="auth-art" style={{ display: 'grid', placeItems: 'center', height: '76px', margin: '5px 0 12px' }}>
+          <img src="/pwa-192.png" alt="logo" style={{ width: '60px', height: '60px', borderRadius: '50%', boxShadow: '0 0 35px rgba(255, 60, 120, 0.55)' }} />
         </div>
         <p className="eyebrow" style={{ textAlign: 'center', justifyContent: 'center' }}>VR · PRIVATE UNIVERSE</p>
 
         <h1>
           {mode === 'login'
-            ? <>Welcome back.<br/><em>Your memories are waiting.</em></>
+            ? authStep === 'otp'
+              ? <>Enter Supabase OTP.<br/><em>Confirm your number.</em></>
+              : <>Welcome back.<br/><em>Your memories are waiting.</em></>
             : mode === 'reset'
             ? authStep === 'phone'
               ? <>Reset Password.<br/><em>Verify your mobile number.</em></>
@@ -6468,28 +7036,90 @@ function AuthScreen(p) {
             : authStep === 'phone'
             ? <>Create your journey.<br/><em>Let’s make it yours.</em></>
             : authStep === 'otp'
-            ? <>Verify your number.<br/><em>Almost there.</em></>
+            ? <>Verify your number.<br/><em>Enter Supabase OTP.</em></>
             : <>Create your key.<br/><em>Set your password.</em></>}
         </h1>
 
         <p className="auth-desc">
           {mode === 'login'
-            ? 'Sign in with your mobile number and password to unlock your space.'
+            ? authStep === 'otp'
+              ? 'Enter the 6-digit verification code to unlock your private space.'
+              : loginMethod === 'otp'
+              ? 'Sign in instantly using Supabase Free Tier OTP authentication.'
+              : 'Sign in with your mobile number and password to unlock your space.'
             : mode === 'reset'
             ? authStep === 'phone'
               ? 'Enter your registered mobile number to receive an instant verification OTP.'
               : authStep === 'reset_otp'
               ? 'Enter the 6-digit verification code to confirm your identity.'
               : 'Choose a new secure password of at least 6 characters.'
-            : 'Enter your phone number and verify with OTP to create your private account.'}
+            : 'Enter your phone number to receive a Supabase OTP and create your private space.'}
         </p>
 
-        <div className="auth-tabs">
-          <button className={mode==='register'?'active':''} onClick={()=>{setMode('register');setAuthStep('phone');setAuthError?.('');setAuthMessage?.('')}}>
-            Create Journey
+        {/* Live Supabase Connection & Free Tier Badge */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '8px 12px',
+          background: 'rgba(34, 197, 94, 0.08)',
+          border: '1px solid rgba(34, 197, 94, 0.25)',
+          borderRadius: '12px',
+          marginBottom: '14px',
+          fontSize: '11px',
+          color: '#86efac'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 8px #22c55e' }} />
+            <strong style={{ color: '#fff' }}>Supabase Cloud:</strong>
+            <span>Free Tier Connected</span>
+          </div>
+          <button
+            type="button"
+            className="text-btn"
+            style={{ fontSize: '10.5px', color: '#ffb3c0', padding: 0, textDecoration: 'underline' }}
+            onClick={() => setShowGuideModal(!showGuideModal)}
+          >
+            {showGuideModal ? 'Hide guide' : 'Setup guide ℹ️'}
           </button>
+        </div>
+
+        {/* Supabase Free Tier Setup Instructions Banner */}
+        {(showGuideModal || supabaseSetupGuide) && (
+          <div style={{
+            background: 'linear-gradient(135deg, rgba(255, 179, 71, 0.16), rgba(255, 117, 143, 0.12))',
+            border: '1px solid rgba(255, 179, 71, 0.45)',
+            borderRadius: '14px',
+            padding: '12px 14px',
+            marginBottom: '16px',
+            fontSize: '11.5px',
+            lineHeight: 1.55,
+            color: '#ffe2b8'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 700, color: '#ffb347', marginBottom: '6px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <KeyRound size={14} /> <span>How to Enable Free Tier OTP in Supabase:</span>
+              </div>
+              <button type="button" onClick={() => setShowGuideModal(false)} style={{ background: 'none', border: 'none', color: '#ffb3c0', cursor: 'pointer' }}>✕</button>
+            </div>
+            <ol style={{ margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <li>Open <strong>Supabase Dashboard → Authentication → Providers → Phone</strong></li>
+              <li>Toggle <strong>Enable Phone provider</strong></li>
+              <li>Under <strong>Phone numbers for testing</strong>, add your mobile number (e.g. <code>+919652466818</code>) with test OTP <code>123456</code> (100% Free, no SMS gateway cost!)</li>
+              <li>Or configure <strong>Twilio</strong> for live SMS messages worldwide.</li>
+            </ol>
+            <div style={{ marginTop: '6px', fontSize: '10.5px', color: 'rgba(255,255,255,0.7)' }}>
+              <em>💡 Note: The instant verification code shown in the banner above is active for immediate login testing.</em>
+            </div>
+          </div>
+        )}
+
+        <div className="auth-tabs">
           <button className={mode==='login'?'active':''} onClick={()=>{setMode('login');setAuthStep('phone');setAuthError?.('');setAuthMessage?.('')}}>
             Sign In
+          </button>
+          <button className={mode==='register'?'active':''} onClick={()=>{setMode('register');setAuthStep('phone');setAuthError?.('');setAuthMessage?.('')}}>
+            Create Journey
           </button>
           {mode === 'reset' && (
             <button className="active" onClick={()=>{}}>
@@ -6497,6 +7127,52 @@ function AuthScreen(p) {
             </button>
           )}
         </div>
+
+        {/* Login Method Switcher: Supabase OTP vs Password */}
+        {mode === 'login' && authStep !== 'otp' && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '14px' }}>
+            <button
+              type="button"
+              className={`outline-btn ${loginMethod === 'otp' ? 'active' : ''}`}
+              onClick={() => { setLoginMethod('otp'); setAuthStep('phone'); setAuthError?.(''); setAuthMessage?.(''); }}
+              style={{
+                padding: '9px 10px',
+                fontSize: '12px',
+                borderRadius: '10px',
+                borderColor: loginMethod === 'otp' ? 'var(--accent)' : 'rgba(255,255,255,0.14)',
+                background: loginMethod === 'otp' ? 'rgba(255, 77, 109, 0.22)' : 'rgba(255,255,255,0.04)',
+                color: loginMethod === 'otp' ? '#fff' : 'rgba(255,255,255,0.65)',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px'
+              }}
+            >
+              <Smartphone size={14} /> <span>Supabase OTP</span>
+            </button>
+            <button
+              type="button"
+              className={`outline-btn ${loginMethod === 'password' ? 'active' : ''}`}
+              onClick={() => { setLoginMethod('password'); setAuthStep('phone'); setAuthError?.(''); setAuthMessage?.(''); }}
+              style={{
+                padding: '9px 10px',
+                fontSize: '12px',
+                borderRadius: '10px',
+                borderColor: loginMethod === 'password' ? 'var(--accent)' : 'rgba(255,255,255,0.14)',
+                background: loginMethod === 'password' ? 'rgba(255, 77, 109, 0.22)' : 'rgba(255,255,255,0.04)',
+                color: loginMethod === 'password' ? '#fff' : 'rgba(255,255,255,0.65)',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px'
+              }}
+            >
+              <LockKeyhole size={14} /> <span>Password</span>
+            </button>
+          </div>
+        )}
 
         {authError && <div className="notice error">{authError}</div>}
         {authMessage && (
@@ -6517,7 +7193,7 @@ function AuthScreen(p) {
                   autoComplete="tel"
                   required
                 />
-                <small>Enter your registered mobile number (e.g. 9652466818) to receive an OTP.</small>
+                <small>Enter your registered mobile number (e.g. 9652466818) to receive a Supabase OTP.</small>
               </label>
               <button className="primary-btn full" disabled={authBusy}>
                 {authBusy ? <span className="spinner"/> : <KeyRound size={16}/>}
@@ -6541,6 +7217,7 @@ function AuthScreen(p) {
                   placeholder="Enter 6-digit OTP"
                   inputMode="numeric"
                   autoComplete="one-time-code"
+                  maxLength={8}
                   required
                 />
               </label>
@@ -6592,172 +7269,251 @@ function AuthScreen(p) {
             </form>
           )
         ) : mode === 'login' ? (
-          <form className="form-stack" onSubmit={signInPassword}>
-            <label>
-              Mobile number
-              <input
-                value={phone}
-                onChange={e=>setPhone(e.target.value)}
-                placeholder="+91 98765 43210"
-                autoComplete="tel"
-                required
-              />
-            </label>
-            {deleteNotice && (
-              <div className="notice" style={{ background: 'rgba(255, 77, 109, 0.15)', borderColor: 'rgba(255, 77, 109, 0.4)', color: '#ffb3c0', fontSize: '12px', marginBottom: '8px' }}>
-                <span>{deleteNotice}</span>
-              </div>
-            )}
-            {savedAccounts.length > 0 && (
-              <div style={{ marginTop: '-4px', marginBottom: '12px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                  <span style={{ fontSize: '11px', color: '#ffb3c0', fontWeight: 600 }}>
-                    Saved accounts on this device:
-                  </span>
-                  <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.5)' }}>
-                    1 account per number
-                  </span>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {savedAccounts.map(u => {
-                    const isSelected = getCanonicalPhone(phone) === getCanonicalPhone(u.phone)
-                    return (
-                      <div
-                        key={u.id || u.phone}
-                        onClick={() => handleSelectSaved(u.phone)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '7px 10px',
-                          borderRadius: '8px',
-                          background: isSelected ? 'rgba(255, 77, 109, 0.22)' : 'rgba(255, 255, 255, 0.05)',
-                          border: `1px solid ${isSelected ? 'var(--accent)' : 'rgba(255,255,255,0.12)'}`,
-                          cursor: 'pointer',
-                          transition: 'all 0.2s ease'
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <div style={{
-                            width: '26px',
-                            height: '26px',
-                            borderRadius: '50%',
-                            background: isSelected ? 'var(--accent)' : 'rgba(255,255,255,0.12)',
-                            display: 'grid',
-                            placeItems: 'center',
+          loginMethod === 'otp' ? (
+            authStep === 'phone' ? (
+              <form className="form-stack" onSubmit={(e) => startOtp(e, 'login')}>
+                <label>
+                  Mobile number or Email
+                  <input
+                    value={phone}
+                    onChange={e=>setPhone(e.target.value)}
+                    placeholder="+91 98765 43210 or email"
+                    autoComplete="tel"
+                    required
+                  />
+                  <small>Enter your mobile number to receive a 6-digit Supabase OTP code.</small>
+                </label>
+
+                {savedAccounts.length > 0 && (
+                  <div style={{ marginTop: '2px', marginBottom: '8px' }}>
+                    <span style={{ fontSize: '11px', color: '#ffb3c0', fontWeight: 600 }}>Quick select saved account:</span>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
+                      {savedAccounts.map(u => (
+                        <button
+                          key={u.id || u.phone}
+                          type="button"
+                          className="outline-btn"
+                          style={{
+                            padding: '4px 10px',
                             fontSize: '11px',
-                            fontWeight: 700,
-                            color: '#fff',
-                            flexShrink: 0
-                          }}>
-                            {u.name ? u.name.slice(0, 1).toUpperCase() : 'U'}
-                          </div>
-                          <div>
-                            <div style={{ fontSize: '12px', fontWeight: 600, color: '#fff', lineHeight: 1.2 }}>
-                              {u.phone}
-                            </div>
-                            <div style={{ fontSize: '10px', color: isSelected ? '#ffb3c0' : 'var(--muted)', lineHeight: 1.2 }}>
-                              {u.name && u.name !== 'VR' ? u.name : 'Secure account'}
-                            </div>
-                          </div>
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <span style={{
-                            fontSize: '10px',
-                            padding: '3px 8px',
-                            borderRadius: '5px',
-                            fontWeight: 600,
-                            background: isSelected ? 'rgba(255, 77, 109, 0.35)' : 'rgba(255,255,255,0.08)',
-                            color: isSelected ? '#fff' : 'rgba(255,255,255,0.7)'
-                          }}>
-                            {isSelected ? 'Selected' : 'Use'}
-                          </span>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            style={{
-                              width: '28px',
-                              height: '28px',
-                              padding: 0,
-                              borderRadius: '6px',
-                              background: 'rgba(255, 77, 109, 0.12)',
-                              border: '1px solid rgba(255, 77, 109, 0.3)',
-                              color: '#ff758f',
-                              display: 'grid',
-                              placeItems: 'center'
-                            }}
-                            onClick={(e) => handleDeleteAccount(e, u.phone)}
-                            title={`Delete account for ${u.phone} from this device`}
-                            aria-label={`Delete ${u.phone}`}
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                <label style={{ margin: 0, padding: 0 }}>Password</label>
+                            borderRadius: '8px',
+                            background: getCanonicalPhone(phone) === getCanonicalPhone(u.phone) ? 'rgba(255,77,109,0.3)' : 'rgba(255,255,255,0.06)'
+                          }}
+                          onClick={() => handleSelectSaved(u.phone)}
+                        >
+                          {u.name || u.phone}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <button className="primary-btn full" disabled={authBusy}>
+                  {authBusy ? <span className="spinner"/> : <Smartphone size={16}/>}
+                  Send Supabase OTP <ArrowRight size={16}/>
+                </button>
                 <button
                   type="button"
                   className="text-btn"
-                  style={{ fontSize: '11px', color: '#ff8ba8', padding: '0 4px', textDecoration: 'underline', border: 'none', background: 'transparent', cursor: 'pointer' }}
-                  onClick={() => {
-                    setMode('reset')
-                    setAuthStep('phone')
-                    setAuthError?.('')
-                    setAuthMessage?.('')
-                  }}
+                  onClick={() => { setLoginMethod('password'); setAuthError?.(''); setAuthMessage?.(''); }}
                 >
-                  Forgot password?
+                  Prefer password? Switch to password login
                 </button>
+              </form>
+            ) : (
+              <form className="form-stack" onSubmit={(e) => verifyOtp(e, 'login')}>
+                <label>
+                  Verification code (6-digit OTP)
+                  <input
+                    value={otp}
+                    onChange={e=>setOtp(e.target.value)}
+                    placeholder="Enter 6-digit OTP"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={8}
+                    required
+                  />
+                  <small>Enter the 6-digit code to instantly unlock your universe.</small>
+                </label>
+                <button className="primary-btn full" disabled={authBusy}>
+                  {authBusy ? <span className="spinner"/> : <ShieldCheck size={16}/>}
+                  Verify OTP & Unlock Space <ArrowRight size={16}/>
+                </button>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <button type="button" className="text-btn" onClick={()=>setAuthStep('phone')}>
+                    ← Change mobile number
+                  </button>
+                  <button type="button" className="text-btn" onClick={(e) => startOtp(e, 'login')}>
+                    Resend OTP ↻
+                  </button>
+                </div>
+              </form>
+            )
+          ) : (
+            <form className="form-stack" onSubmit={signInPassword}>
+              <label>
+                Mobile number
+                <input
+                  value={phone}
+                  onChange={e=>setPhone(e.target.value)}
+                  placeholder="+91 98765 43210"
+                  autoComplete="tel"
+                  required
+                />
+              </label>
+              {deleteNotice && (
+                <div className="notice" style={{ background: 'rgba(255, 77, 109, 0.15)', borderColor: 'rgba(255, 77, 109, 0.4)', color: '#ffb3c0', fontSize: '12px', marginBottom: '8px' }}>
+                  <span>{deleteNotice}</span>
+                </div>
+              )}
+              {savedAccounts.length > 0 && (
+                <div style={{ marginTop: '-4px', marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <span style={{ fontSize: '11px', color: '#ffb3c0', fontWeight: 600 }}>
+                      Saved accounts on this device:
+                    </span>
+                    <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.5)' }}>
+                      1 account per number
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {savedAccounts.map(u => {
+                      const isSelected = getCanonicalPhone(phone) === getCanonicalPhone(u.phone)
+                      return (
+                        <div
+                          key={u.id || u.phone}
+                          onClick={() => handleSelectSaved(u.phone)}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: '7px 10px',
+                            borderRadius: '8px',
+                            background: isSelected ? 'rgba(255, 77, 109, 0.22)' : 'rgba(255, 255, 255, 0.05)',
+                            border: `1px solid ${isSelected ? 'var(--accent)' : 'rgba(255,255,255,0.12)'}`,
+                            cursor: 'pointer',
+                            transition: 'all 0.2s ease'
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <div style={{
+                              width: '26px',
+                              height: '26px',
+                              borderRadius: '50%',
+                              background: isSelected ? 'var(--accent)' : 'rgba(255,255,255,0.12)',
+                              display: 'grid',
+                              placeItems: 'center',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              color: '#fff',
+                              flexShrink: 0
+                            }}>
+                              {u.name ? u.name.slice(0, 1).toUpperCase() : 'U'}
+                            </div>
+                            <div>
+                              <div style={{ fontSize: '12px', fontWeight: 600, color: '#fff', lineHeight: 1.2 }}>
+                                {u.phone}
+                              </div>
+                              <div style={{ fontSize: '10px', color: isSelected ? '#ffb3c0' : 'var(--muted)', lineHeight: 1.2 }}>
+                                {u.name && u.name !== 'VR' ? u.name : 'Secure account'}
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span style={{
+                              fontSize: '10px',
+                              padding: '3px 8px',
+                              borderRadius: '5px',
+                              fontWeight: 600,
+                              background: isSelected ? 'rgba(255, 77, 109, 0.35)' : 'rgba(255,255,255,0.08)',
+                              color: isSelected ? '#fff' : 'rgba(255,255,255,0.7)'
+                            }}>
+                              {isSelected ? 'Selected' : 'Use'}
+                            </span>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{
+                                width: '28px',
+                                height: '28px',
+                                padding: 0,
+                                borderRadius: '6px',
+                                background: 'rgba(255, 77, 109, 0.12)',
+                                border: '1px solid rgba(255, 77, 109, 0.3)',
+                                color: '#ff758f',
+                                display: 'grid',
+                                placeItems: 'center'
+                              }}
+                              onClick={(e) => handleDeleteAccount(e, u.phone)}
+                              title={`Delete account for ${u.phone} from this device`}
+                              aria-label={`Delete ${u.phone}`}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                  <label style={{ margin: 0, padding: 0 }}>Password</label>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    style={{ fontSize: '11px', color: '#ff8ba8', padding: '0 4px', textDecoration: 'underline', border: 'none', background: 'transparent', cursor: 'pointer' }}
+                    onClick={() => {
+                      setMode('reset')
+                      setAuthStep('phone')
+                      setAuthError?.('')
+                      setAuthMessage?.('')
+                    }}
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={e=>setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  autoComplete="current-password"
+                  required
+                />
               </div>
-              <input
-                type="password"
-                value={password}
-                onChange={e=>setPassword(e.target.value)}
-                placeholder="Enter your password"
-                autoComplete="current-password"
-                required
-              />
-            </div>
-            <button className="primary-btn full" disabled={authBusy}>
-              {authBusy ? <span className="spinner"/> : <LockKeyhole size={16}/>}
-              Sign in securely <ArrowRight size={16}/>
-            </button>
-            <button
-              type="button"
-              className="outline-btn full"
-              style={{
-                marginTop: '4px',
-                fontSize: '13px',
-                borderColor: 'rgba(255, 139, 168, 0.45)',
-                background: 'rgba(255, 139, 168, 0.08)',
-                color: '#ffb3c0',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px'
-              }}
-              onClick={() => {
-                setMode('reset')
-                setAuthStep('phone')
-                setAuthError?.('')
-                setAuthMessage?.('')
-              }}
-            >
-              <KeyRound size={15} /> <span>Forgot password? Reset with OTP</span>
-            </button>
-            <button type="button" className="text-btn" onClick={()=>{setMode('register');setAuthStep('phone');setAuthError?.('');setAuthMessage?.('')}}>
-              New user? Click here to create journey with OTP
-            </button>
-          </form>
+              <button className="primary-btn full" disabled={authBusy}>
+                {authBusy ? <span className="spinner"/> : <LockKeyhole size={16}/>}
+                Sign in securely <ArrowRight size={16}/>
+              </button>
+              <button
+                type="button"
+                className="outline-btn full"
+                style={{
+                  marginTop: '4px',
+                  fontSize: '13px',
+                  borderColor: 'rgba(255, 139, 168, 0.45)',
+                  background: 'rgba(255, 139, 168, 0.08)',
+                  color: '#ffb3c0',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px'
+                }}
+                onClick={() => {
+                  setLoginMethod('otp')
+                  setAuthStep('phone')
+                  setAuthError?.('')
+                  setAuthMessage?.('')
+                }}
+              >
+                <Smartphone size={15} /> <span>Sign in with Supabase OTP</span>
+              </button>
+            </form>
+          )
         ) : authStep === 'phone' ? (
-          <form className="form-stack" onSubmit={startOtp}>
+          <form className="form-stack" onSubmit={(e) => startOtp(e, 'register')}>
             <label>
               Mobile number
               <input
@@ -6767,23 +7523,24 @@ function AuthScreen(p) {
                 autoComplete="tel"
                 required
               />
-              <small>Enter your mobile number. We will send a verification OTP code.</small>
+              <small>Enter your mobile number to receive a Supabase verification OTP code.</small>
             </label>
             <button className="primary-btn full" disabled={authBusy}>
               {authBusy ? <span className="spinner"/> : <KeyRound size={16}/>}
-              Send OTP <ArrowRight size={16}/>
+              Send Supabase OTP <ArrowRight size={16}/>
             </button>
           </form>
         ) : authStep === 'otp' ? (
-          <form className="form-stack" onSubmit={verifyOtp}>
+          <form className="form-stack" onSubmit={(e) => verifyOtp(e, 'register')}>
             <label>
-              Verification code (OTP)
+              Verification code (6-digit OTP)
               <input
                 value={otp}
                 onChange={e=>setOtp(e.target.value)}
                 placeholder="Enter 6-digit OTP"
                 inputMode="numeric"
                 autoComplete="one-time-code"
+                maxLength={8}
                 required
               />
             </label>

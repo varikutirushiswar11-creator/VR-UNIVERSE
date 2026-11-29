@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v47 - Apple + Android Polish)
-const CACHE_NAME = 'our-universe-offline-v47'
+// Service Worker for Our Little Universe PWA (v56 - Supabase Free Tier OTP Auth)
+const CACHE_NAME = 'our-universe-offline-v56'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v1'
 
@@ -16,13 +16,13 @@ const PRECACHE_ASSETS = [
   '/favicon.png',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-BL4VPZqt.js',
-  '/assets/vendor-react-DqW5zjIf.js',
+  '/assets/index-CwwOdYHP.js',
+  '/assets/vendor-react-BUFlkoPz.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
-  '/assets/vendor-icons-BdOoYOTd.js',
-  '/assets/partnerSync-DtONes7Z.js',
-  '/assets/bundler-DSG6IAZ7.js',
-  '/assets/index-BOO6t5-Q.css'
+  '/assets/vendor-icons-CEnqEwpa.js',
+  '/assets/partnerSync-Cfe-IiYe.js',
+  '/assets/bundler-BLqxwhPx.js',
+  '/assets/index-B934QGD6.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately
@@ -73,8 +73,14 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // 2. Navigation requests (App Shell): Stale-While-Revalidate (Instant screen with background update)
+  // 2. Navigation requests (App Shell): Network-first on localhost/dev, Stale-While-Revalidate in production
   if (event.request.mode === 'navigate') {
+    if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
+      event.respondWith(
+        fetch(event.request).catch(() => caches.match('/index.html'))
+      )
+      return
+    }
     event.respondWith(
       caches.match('/index.html').then((cached) => {
         const networkFetch = fetch(event.request)

@@ -94,13 +94,18 @@ class StorageService {
     const totalMB = Math.round(totalBytes / (1024 * 1024))
     const totalGB = (totalBytes / (1024 * 1024 * 1024)).toFixed(2)
     const target1TBCapacityGB = 1000
+    const percentUsedNum = Math.min(100, (totalBytes / (target1TBCapacityGB * 1024 * 1024 * 1024)) * 100)
+    const percentUsed = percentUsedNum < 0.01 && totalBytes > 0 ? '0.01' : percentUsedNum.toFixed(2)
+    const remainingGB = Math.max(0, target1TBCapacityGB - parseFloat(totalGB)).toFixed(1)
 
     return {
       usedBytes: totalBytes,
       usedMB: totalMB,
       usedGB: parseFloat(totalGB),
       targetCapacityGB: target1TBCapacityGB,
-      percentOf1TB: ((totalBytes / (target1TBCapacityGB * 1024 * 1024 * 1024)) * 100).toFixed(3),
+      percentUsed: percentUsed,
+      remainingGB: remainingGB,
+      percentOf1TB: percentUsed,
       backend: this.currentBackend,
       tierRecommendation: totalGB > 1 ? 'Cloudflare R2 (Zero egress fees · $15/TB/mo)' : 'Supabase Free Tier (Active)'
     }
