@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v62 - Firebase Phone OTP Integration)
-const CACHE_NAME = 'our-universe-offline-v62'
+// Service Worker for Our Little Universe PWA (v63 - Supabase Email OTP Auth)
+const CACHE_NAME = 'our-universe-offline-v63'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,13 +22,12 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-Cq-l4DF_.js',
-  '/assets/vendor-react-BUFlkoPz.js',
+  '/assets/index-Dh_c-eTn.js',
+  '/assets/vendor-react-IVDc1kwP.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
-  '/assets/vendor-firebase-ByzVaIXh.js',
-  '/assets/vendor-icons-CEnqEwpa.js',
-  '/assets/partnerSync-BD6NWLx6.js',
-  '/assets/bundler-BLqxwhPx.js',
+  '/assets/vendor-icons-CWn5SakM.js',
+  '/assets/partnerSync-DXZVv66F.js',
+  '/assets/bundler-OgRo1EgG.js',
   '/assets/index-B934QGD6.css'
 ]
 
