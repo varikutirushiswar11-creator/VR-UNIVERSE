@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v57 - Supabase Free Tier OTP Auth)
-const CACHE_NAME = 'our-universe-offline-v57'
+// Service Worker for Our Little Universe PWA (v59 - Clean Supabase Free Tier OTP)
+const CACHE_NAME = 'our-universe-offline-v59'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v1'
 
@@ -16,11 +16,11 @@ const PRECACHE_ASSETS = [
   '/favicon.png',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-BqGi_c73.js',
+  '/assets/index-DJ3KZFwH.js',
   '/assets/vendor-react-BUFlkoPz.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-CEnqEwpa.js',
-  '/assets/partnerSync-D_855ciu.js',
+  '/assets/partnerSync-D341QhKO.js',
   '/assets/bundler-BLqxwhPx.js',
   '/assets/index-B934QGD6.css'
 ]

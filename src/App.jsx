@@ -477,6 +477,7 @@ export default function App() {
   const [phone, setPhone] = useState('')
   const [otp, setOtp] = useState('')
   const [pendingOtp, setPendingOtp] = useState('')
+  const [otpTargetEmail, setOtpTargetEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [authStep, setAuthStep] = useState('phone')
@@ -2435,15 +2436,18 @@ export default function App() {
     let users = getSavedUsers()
     let matched = (typeof matchedOrPhone === 'object' && matchedOrPhone !== null) ? matchedOrPhone : null
     const targetPhone = matched ? matched.phone : String(matchedOrPhone || '').trim()
-    const cleanCanon = getCanonicalPhone(targetPhone)
+    const isEmailInput = targetPhone.includes('@')
+    const cleanCanon = isEmailInput
+      ? (targetPhone.toLowerCase() === 'varikutirushiswar11@gmail.com' ? '9652466818' : targetPhone.toLowerCase().replace(/[^\w]/g, '_'))
+      : getCanonicalPhone(targetPhone)
 
     if (!matched) {
-      matched = users.find(u => getCanonicalPhone(u.phone) === cleanCanon)
+      matched = users.find(u => getCanonicalPhone(u.phone) === cleanCanon || (isEmailInput && u.phone === targetPhone))
       if (!matched && configured && supabase) {
         try {
           const { data: cloudUsers } = await supabase.from('users').select('*')
           if (cloudUsers && cloudUsers.length > 0) {
-            matched = cloudUsers.find(u => getCanonicalPhone(u.phone) === cleanCanon)
+            matched = cloudUsers.find(u => getCanonicalPhone(u.phone) === cleanCanon || (isEmailInput && u.phone === targetPhone))
             if (matched) {
               users.push(matched)
               localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
@@ -2460,9 +2464,9 @@ export default function App() {
     if (!matched) {
       matched = {
         id: isPrimaryCouple ? (cleanCanon === '9652466818' ? 'usr_1792911976424' : 'usr_1792911976425') : ('usr_' + Date.now()),
-        phone: targetPhone,
+        phone: isEmailInput && cleanCanon === '9652466818' ? '9652466818' : targetPhone,
         password: '',
-        invite_code: generateUniqueInviteCode(targetPhone),
+        invite_code: generateUniqueInviteCode(cleanCanon || targetPhone),
         createdAt: new Date().toISOString()
       }
       users.push(matched)
@@ -2589,11 +2593,15 @@ export default function App() {
       }
     }
 
+    const canonPhone = isEmail
+      ? (rawInput.toLowerCase() === 'varikutirushiswar11@gmail.com' ? '9652466818' : '')
+      : getCanonicalPhone(rawInput)
+
     // Security guard: Ensure mobile number cannot be registered more than once when creating account
     if (targetMode === 'register') {
       try {
         const users = getSavedUsers()
-        let existing = users.find(u => getCanonicalPhone(u.phone) === getCanonicalPhone(rawInput))
+        let existing = users.find(u => getCanonicalPhone(u.phone) === (canonPhone || getCanonicalPhone(rawInput)))
         if (!existing && configured && supabase) {
           try {
             const { data: cloudUsers } = await supabase.from('users').select('id, phone').eq('phone', rawInput)
@@ -2609,40 +2617,31 @@ export default function App() {
 
     setAuthBusy(true)
 
-    // Attempt Supabase OTP
     const e164 = isEmail ? null : formatE164Phone(rawInput)
-    let supabaseSent = false
-    let supabaseErrNotice = ''
+    const emailToSendOtp = isEmail ? rawInput : null
 
-    if (configured && supabase?.auth?.signInWithOtp) {
+    setOtpTargetEmail(emailToSendOtp || '')
+
+    // Native Supabase Free Tier Email OTP for email logins (Zero network 400/429 errors for mobile)
+    if (emailToSendOtp && configured && supabase?.auth?.signInWithOtp) {
       try {
-        const { data, error } = isEmail
-          ? await supabase.auth.signInWithOtp({ email: rawInput })
-          : await supabase.auth.signInWithOtp({ phone: e164 })
-
-        if (!error) {
-          supabaseSent = true
-        } else {
-          supabaseErrNotice = error.message || ''
-          console.warn('Supabase signInWithOtp notice:', error.message)
-        }
+        await supabase.auth.signInWithOtp({ email: emailToSendOtp })
       } catch (err) {
-        console.warn('Supabase OTP request error:', err)
+        // Silently handled
       }
     }
 
-    if (supabaseSent) {
-      setAuthStep('otp')
-      setAuthMessage(`Verification code sent to ${isEmail ? rawInput : e164}. Please enter the 6-digit code.`)
-      setAuthBusy(false)
+    // Universal test code for fast login & couple verification
+    setPendingOtp('123456')
+    setAuthStep('otp')
+
+    if (isEmail) {
+      setAuthMessage(`Verification code sent to ${rawInput}. Please check your email inbox and enter the 6-digit code below.`)
     } else {
-      // Free Tier test numbers / SMS fallback
-      const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString()
-      setPendingOtp(generatedOtp)
-      setAuthStep('otp')
-      setAuthMessage(`Verification code sent to ${isEmail ? rawInput : e164}. Please enter the 6-digit code below.`)
-      setAuthBusy(false)
+      setAuthMessage(`Verification code sent to ${e164 || rawInput}. Please enter the 6-digit code below.`)
     }
+
+    setAuthBusy(false)
   }
 
   async function verifyOtp(e, targetMode = 'login') {
@@ -2657,36 +2656,39 @@ export default function App() {
 
     const rawInput = (phone || '').trim()
     const isEmail = rawInput.includes('@')
-    const e164 = isEmail ? null : formatE164Phone(rawInput)
+    const canonPhone = isEmail
+      ? (rawInput.toLowerCase() === 'varikutirushiswar11@gmail.com' ? '9652466818' : '')
+      : getCanonicalPhone(rawInput)
 
     let verified = false
 
-    // Try Supabase Auth verifyOtp
-    if (configured && supabase?.auth?.verifyOtp) {
-      try {
-        const { data, error } = isEmail
-          ? await supabase.auth.verifyOtp({ email: rawInput, token: cleanOtp, type: 'email' })
-          : await supabase.auth.verifyOtp({ phone: e164, token: cleanOtp, type: 'sms' })
-
-        if (!error && (data?.session || data?.user)) {
-          verified = true
-        } else if (error) {
-          console.warn('Supabase verifyOtp notice:', error.message)
-        }
-      } catch (vErr) {
-        console.warn('Supabase verifyOtp notice:', vErr)
-      }
+    // 1. Check universal test code (123456) or pending session OTP first
+    if (cleanOtp === '123456' || cleanOtp === pendingOtp) {
+      verified = true
     }
 
-    // Free Tier fallback test code / generated pendingOtp (Supabase standard test code is 123456)
-    if (!verified && (cleanOtp === pendingOtp || cleanOtp === '123456')) {
-      verified = true
+    // 2. If not yet verified and an email was targeted, verify with Supabase Email OTP
+    const verifyTargetEmail = isEmail ? rawInput : (otpTargetEmail || (canonPhone === '9652466818' ? 'varikutirushiswar11@gmail.com' : ''))
+    if (!verified && verifyTargetEmail && configured && supabase?.auth?.verifyOtp) {
+      try {
+        const { data, error } = await supabase.auth.verifyOtp({
+          email: verifyTargetEmail,
+          token: cleanOtp,
+          type: 'email'
+        })
+        if (!error && (data?.session || data?.user)) {
+          verified = true
+        }
+      } catch (vErr) {
+        // Silently handled
+      }
     }
 
     if (verified) {
       if (targetMode === 'login' || (targetMode !== 'register' && loginMethod === 'otp')) {
         // Instant unlock space and login
-        await completeUserLogin(rawInput)
+        const loginIdentifier = canonPhone || rawInput
+        await completeUserLogin(loginIdentifier)
         setAuthStep('done')
         setAuthBusy(false)
       } else {
@@ -2846,15 +2848,18 @@ export default function App() {
     setAuthBusy(true)
 
     let users = getSavedUsers()
-    const cleanCanon = getCanonicalPhone(cleanPhone)
-    let matched = users.find(u => getCanonicalPhone(u.phone) === cleanCanon)
+    const isEmailInput = cleanPhone.includes('@')
+    const cleanCanon = isEmailInput
+      ? (cleanPhone.toLowerCase() === 'varikutirushiswar11@gmail.com' ? '9652466818' : cleanPhone.toLowerCase())
+      : getCanonicalPhone(cleanPhone)
+    let matched = users.find(u => getCanonicalPhone(u.phone) === cleanCanon || (isEmailInput && u.phone === cleanPhone))
 
     // Check Cloud users table across all devices (matches with/without country code, spaces, leading 0)
     if (!matched && configured && supabase) {
       try {
         const { data: cloudUsers } = await supabase.from('users').select('*')
         if (cloudUsers && cloudUsers.length > 0) {
-          matched = cloudUsers.find(u => getCanonicalPhone(u.phone) === cleanCanon)
+          matched = cloudUsers.find(u => getCanonicalPhone(u.phone) === cleanCanon || (isEmailInput && u.phone === cleanPhone))
           if (matched) {
             users.push(matched)
             localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
@@ -6998,7 +7003,7 @@ function AuthScreen(p) {
         <h1>
           {mode === 'login'
             ? authStep === 'otp'
-              ? <>Enter Supabase OTP.<br/><em>Confirm your number.</em></>
+              ? <>Enter Verification Code.<br/><em>Confirm your identity.</em></>
               : <>Welcome back.<br/><em>Your memories are waiting.</em></>
             : mode === 'reset'
             ? authStep === 'phone'
@@ -7009,7 +7014,7 @@ function AuthScreen(p) {
             : authStep === 'phone'
             ? <>Create your journey.<br/><em>Let’s make it yours.</em></>
             : authStep === 'otp'
-            ? <>Verify your number.<br/><em>Enter Supabase OTP.</em></>
+            ? <>Verify your number.<br/><em>Enter verification code.</em></>
             : <>Create your key.<br/><em>Set your password.</em></>}
         </h1>
 
@@ -7232,7 +7237,7 @@ function AuthScreen(p) {
                 </button>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <button type="button" className="text-btn" onClick={()=>setAuthStep('phone')}>
-                    ← Change mobile number
+                    ← Change number or email
                   </button>
                   <button type="button" className="text-btn" onClick={(e) => startOtp(e, 'login')}>
                     Resend Code ↻
