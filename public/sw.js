@@ -1,26 +1,32 @@
-// Service Worker for Our Little Universe PWA (v59 - Clean Supabase Free Tier OTP)
-const CACHE_NAME = 'our-universe-offline-v59'
+// Service Worker for Our Little Universe PWA (v61 - High Quality App Logo & Cache Refresh)
+const CACHE_NAME = 'our-universe-offline-v61'
 const FONT_CACHE = 'our-universe-fonts-v1'
-const IMAGE_CACHE = 'our-universe-images-v1'
+const IMAGE_CACHE = 'our-universe-images-v2'
 
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/manifest.json',
+  '/app-logo.png',
   '/pwa-192.png',
+  '/pwa-192.png?v=2',
   '/pwa-512.png',
+  '/pwa-512.png?v=2',
+  '/pwa-maskable-192.png',
+  '/pwa-maskable-512.png',
   '/pwa-192.svg',
   '/pwa-512.svg',
   '/favicon.svg',
   '/favicon.png',
+  '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-DJ3KZFwH.js',
+  '/assets/index-BLe4YjaT.js',
   '/assets/vendor-react-BUFlkoPz.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-CEnqEwpa.js',
-  '/assets/partnerSync-D341QhKO.js',
+  '/assets/partnerSync-CBNZRXCK.js',
   '/assets/bundler-BLqxwhPx.js',
   '/assets/index-B934QGD6.css'
 ]
@@ -114,6 +120,22 @@ self.addEventListener('fetch', (event) => {
           return new Response('', { status: 408, statusText: 'Font offline' })
         }
       })
+    )
+    return
+  }
+
+  // 3b. Local app icons & manifests: Network-First so icon updates apply immediately, offline fallback to CACHE_NAME
+  if (url.origin === self.location.origin && url.pathname.match(/^\/(pwa-|favicon|app-logo|apple-touch-icon|manifest)/i)) {
+    event.respondWith(
+      fetch(event.request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const clone = networkResponse.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone))
+          }
+          return networkResponse
+        })
+        .catch(() => caches.match(event.request))
     )
     return
   }
