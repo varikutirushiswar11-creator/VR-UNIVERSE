@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v61 - High Quality App Logo & Cache Refresh)
-const CACHE_NAME = 'our-universe-offline-v61'
+// Service Worker for Our Little Universe PWA (v62 - Firebase Phone OTP Integration)
+const CACHE_NAME = 'our-universe-offline-v62'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,12 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-BLe4YjaT.js',
+  '/assets/index-Cq-l4DF_.js',
   '/assets/vendor-react-BUFlkoPz.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
+  '/assets/vendor-firebase-ByzVaIXh.js',
   '/assets/vendor-icons-CEnqEwpa.js',
-  '/assets/partnerSync-CBNZRXCK.js',
+  '/assets/partnerSync-BD6NWLx6.js',
   '/assets/bundler-BLqxwhPx.js',
   '/assets/index-B934QGD6.css'
 ]

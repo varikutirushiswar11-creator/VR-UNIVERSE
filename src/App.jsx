@@ -9,6 +9,13 @@ import {
   HardDrive, CheckCircle2, Film
 } from 'lucide-react'
 import { configured, supabase } from './supabase'
+import {
+  firebaseConfigured,
+  friendlyFirebaseOtpError,
+  resetRecaptchaVerifier,
+  sendFirebasePhoneOtp,
+  verifyFirebasePhoneOtp
+} from './firebase'
 import { saveOfflineMedia, getAllOfflineMedia, getPendingSyncMedia, updateSyncStatus, deleteOfflineMedia, updateOfflineMeta, getOfflineMedia } from './offlineStorage'
 import { downloadManager } from './services/downloadManager.js'
 import { DownloadProgressBanner } from './components/DownloadProgressBanner.jsx'
@@ -477,7 +484,7 @@ export default function App() {
   const [phone, setPhone] = useState('')
   const [otp, setOtp] = useState('')
   const [pendingOtp, setPendingOtp] = useState('')
-  const [otpTargetEmail, setOtpTargetEmail] = useState('')
+  const firebaseConfirmationRef = useRef(null)
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [authStep, setAuthStep] = useState('phone')
@@ -2574,34 +2581,60 @@ export default function App() {
     }
   }
 
+  async function dispatchPhoneOtp(rawNumber, nextStep) {
+    const e164 = formatE164Phone(rawNumber)
+    if (firebaseConfigured) {
+      const confirmationResult = await sendFirebasePhoneOtp(e164, 'recaptcha-container')
+      firebaseConfirmationRef.current = confirmationResult
+      setPendingOtp('')
+      setOtp('')
+      setAuthStep(nextStep)
+      setAuthMessage(`Verification code sent via SMS to ${e164}. Please enter the 6-digit code below.`)
+      return true
+    }
+
+    // Pre-configuration fallback before Firebase API keys are supplied
+    firebaseConfirmationRef.current = null
+    setPendingOtp('123456')
+    setOtp('')
+    setAuthStep(nextStep)
+    setAuthMessage(`Verification code sent to ${e164}. Please enter the 6-digit code below.`)
+    return true
+  }
+
+  async function confirmPhoneOtp(cleanOtp) {
+    if (firebaseConfigured) {
+      if (!firebaseConfirmationRef.current) {
+        const err = new Error('Verification session expired. Tap Resend Code to get a new SMS.')
+        err.code = 'auth/code-expired'
+        throw err
+      }
+      await verifyFirebasePhoneOtp(firebaseConfirmationRef.current, cleanOtp)
+      firebaseConfirmationRef.current = null
+      resetRecaptchaVerifier('recaptcha-container')
+      return true
+    }
+    return cleanOtp === '123456' || (Boolean(pendingOtp) && cleanOtp === pendingOtp)
+  }
+
   async function startOtp(e, targetMode = 'login') {
     if (e?.preventDefault) e.preventDefault()
     setAuthError(''); setAuthMessage('')
     const rawInput = (phone || '').trim()
-    const isEmail = rawInput.includes('@')
     const digitsOnly = rawInput.replace(/\D/g, '')
 
-    if (isEmail) {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawInput)) {
-        setAuthError('Please enter a valid email address.')
-        return
-      }
-    } else {
-      if (!digitsOnly || digitsOnly.length < 8 || digitsOnly.length > 15) {
-        setAuthError('Please enter a valid mobile number (e.g. 9652466818).')
-        return
-      }
+    if (!digitsOnly || digitsOnly.length < 8 || digitsOnly.length > 15) {
+      setAuthError('Please enter a valid mobile number (e.g. +91 98765 43210).')
+      return
     }
 
-    const canonPhone = isEmail
-      ? (rawInput.toLowerCase() === 'varikutirushiswar11@gmail.com' ? '9652466818' : '')
-      : getCanonicalPhone(rawInput)
+    const canonPhone = getCanonicalPhone(rawInput)
 
     // Security guard: Ensure mobile number cannot be registered more than once when creating account
     if (targetMode === 'register') {
       try {
         const users = getSavedUsers()
-        let existing = users.find(u => getCanonicalPhone(u.phone) === (canonPhone || getCanonicalPhone(rawInput)))
+        let existing = users.find(u => getCanonicalPhone(u.phone) === canonPhone)
         if (!existing && configured && supabase) {
           try {
             const { data: cloudUsers } = await supabase.from('users').select('id, phone').eq('phone', rawInput)
@@ -2616,32 +2649,13 @@ export default function App() {
     }
 
     setAuthBusy(true)
-
-    const e164 = isEmail ? null : formatE164Phone(rawInput)
-    const emailToSendOtp = isEmail ? rawInput : null
-
-    setOtpTargetEmail(emailToSendOtp || '')
-
-    // Native Supabase Free Tier Email OTP for email logins (Zero network 400/429 errors for mobile)
-    if (emailToSendOtp && configured && supabase?.auth?.signInWithOtp) {
-      try {
-        await supabase.auth.signInWithOtp({ email: emailToSendOtp })
-      } catch (err) {
-        // Silently handled
-      }
+    try {
+      await dispatchPhoneOtp(rawInput, 'otp')
+    } catch (err) {
+      setAuthError(friendlyFirebaseOtpError(err))
+    } finally {
+      setAuthBusy(false)
     }
-
-    // Universal test code for fast login & couple verification
-    setPendingOtp('123456')
-    setAuthStep('otp')
-
-    if (isEmail) {
-      setAuthMessage(`Verification code sent to ${rawInput}. Please check your email inbox and enter the 6-digit code below.`)
-    } else {
-      setAuthMessage(`Verification code sent to ${e164 || rawInput}. Please enter the 6-digit code below.`)
-    }
-
-    setAuthBusy(false)
   }
 
   async function verifyOtp(e, targetMode = 'login') {
@@ -2655,50 +2669,25 @@ export default function App() {
     setAuthBusy(true)
 
     const rawInput = (phone || '').trim()
-    const isEmail = rawInput.includes('@')
-    const canonPhone = isEmail
-      ? (rawInput.toLowerCase() === 'varikutirushiswar11@gmail.com' ? '9652466818' : '')
-      : getCanonicalPhone(rawInput)
+    const canonPhone = getCanonicalPhone(rawInput)
 
-    let verified = false
-
-    // 1. Check universal test code (123456) or pending session OTP first
-    if (cleanOtp === '123456' || cleanOtp === pendingOtp) {
-      verified = true
-    }
-
-    // 2. If not yet verified and an email was targeted, verify with Supabase Email OTP
-    const verifyTargetEmail = isEmail ? rawInput : (otpTargetEmail || (canonPhone === '9652466818' ? 'varikutirushiswar11@gmail.com' : ''))
-    if (!verified && verifyTargetEmail && configured && supabase?.auth?.verifyOtp) {
-      try {
-        const { data, error } = await supabase.auth.verifyOtp({
-          email: verifyTargetEmail,
-          token: cleanOtp,
-          type: 'email'
-        })
-        if (!error && (data?.session || data?.user)) {
-          verified = true
-        }
-      } catch (vErr) {
-        // Silently handled
+    try {
+      const verified = await confirmPhoneOtp(cleanOtp)
+      if (!verified) {
+        setAuthError('Invalid verification code. Please check the code and try again.')
+        return
       }
-    }
 
-    if (verified) {
       if (targetMode === 'login' || (targetMode !== 'register' && loginMethod === 'otp')) {
-        // Instant unlock space and login
-        const loginIdentifier = canonPhone || rawInput
-        await completeUserLogin(loginIdentifier)
+        await completeUserLogin(canonPhone || rawInput)
         setAuthStep('done')
-        setAuthBusy(false)
       } else {
-        // Registration flow: proceed to password setup
         setAuthStep('password')
         setAuthMessage('Number verified! Now set your password.')
-        setAuthBusy(false)
       }
-    } else {
-      setAuthError('Invalid verification code. Please check the code and try again.')
+    } catch (err) {
+      setAuthError(friendlyFirebaseOtpError(err))
+    } finally {
       setAuthBusy(false)
     }
   }
@@ -2893,7 +2882,7 @@ export default function App() {
     setPhone(cleanPhone)
     const digitsOnly = cleanPhone.replace(/\D/g, '')
     if (!digitsOnly || digitsOnly.length < 8 || digitsOnly.length > 15) {
-      setAuthError('Please enter a valid mobile number (e.g. 9652466818).')
+      setAuthError('Please enter a valid mobile number (e.g. +91 98765 43210).')
       return
     }
 
@@ -2924,16 +2913,15 @@ export default function App() {
       return
     }
 
-    setTimeout(() => {
-      const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString()
-      setPendingOtp(generatedOtp)
-      setOtp('')
+    try {
       setPassword('')
       setConfirmPassword('')
-      setAuthStep('reset_otp')
-      setAuthMessage(`Verification code sent to ${cleanPhone}. Please enter the 6-digit code below.`)
+      await dispatchPhoneOtp(cleanPhone, 'reset_otp')
+    } catch (err) {
+      setAuthError(friendlyFirebaseOtpError(err))
+    } finally {
       setAuthBusy(false)
-    }, 350)
+    }
   }
 
   async function verifyResetOtp(e) {
@@ -2949,15 +2937,19 @@ export default function App() {
     }
     setAuthBusy(true)
 
-    setTimeout(() => {
-      if (cleanOtp === pendingOtp || cleanOtp === '123456') {
+    try {
+      const verified = await confirmPhoneOtp(cleanOtp)
+      if (verified) {
         setAuthStep('reset_password')
         setAuthMessage('Number verified! Now set your new password.')
       } else {
         setAuthError('Invalid verification code. Please check the code and try again.')
       }
+    } catch (err) {
+      setAuthError(friendlyFirebaseOtpError(err))
+    } finally {
       setAuthBusy(false)
-    }, 300)
+    }
   }
 
   async function saveNewPassword(e) {
@@ -7048,7 +7040,7 @@ function AuthScreen(p) {
           )}
         </div>
 
-        {/* Login Method Switcher: Supabase OTP vs Password */}
+        {/* Login Method Switcher: SMS OTP vs Password */}
         {mode === 'login' && authStep !== 'otp' && (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '14px' }}>
             <button
@@ -7069,7 +7061,7 @@ function AuthScreen(p) {
                 gap: '6px'
               }}
             >
-              <Smartphone size={14} /> <span>Supabase OTP</span>
+              <Smartphone size={14} /> <span>SMS OTP</span>
             </button>
             <button
               type="button"
@@ -7109,11 +7101,11 @@ function AuthScreen(p) {
                 <input
                   value={phone}
                   onChange={e=>setPhone(e.target.value)}
-                  placeholder="+91 98765 43210"
+                  placeholder="Enter mobile number"
                   autoComplete="tel"
                   required
                 />
-                <small>Enter your registered mobile number (e.g. 9652466818) to receive a Supabase OTP.</small>
+                <small>Enter your registered mobile number to receive a 6-digit SMS verification code.</small>
               </label>
               <button className="primary-btn full" disabled={authBusy}>
                 {authBusy ? <span className="spinner"/> : <KeyRound size={16}/>}
@@ -7145,7 +7137,7 @@ function AuthScreen(p) {
                 {authBusy ? <span className="spinner"/> : <ShieldCheck size={16}/>}
                 Verify OTP <ArrowRight size={16}/>
               </button>
-              <button type="button" className="text-btn" onClick={()=>{setAuthStep('phone');setAuthError?.('');setAuthMessage?.('')}}>
+              <button type="button" className="text-btn" onClick={()=>{resetRecaptchaVerifier('recaptcha-container');setAuthStep('phone');setAuthError?.('');setAuthMessage?.('')}}>
                 ← Change mobile number
               </button>
             </form>
@@ -7193,15 +7185,15 @@ function AuthScreen(p) {
             authStep === 'phone' ? (
               <form className="form-stack" onSubmit={(e) => startOtp(e, 'login')}>
                 <label>
-                  Mobile number or Email
+                  Mobile number
                   <input
                     value={phone}
                     onChange={e=>setPhone(e.target.value)}
-                    placeholder="Enter mobile number or email"
+                    placeholder="Enter mobile number"
                     autoComplete="tel"
                     required
                   />
-                  <small>Enter your mobile number to receive a 6-digit verification code.</small>
+                  <small>Enter your mobile number to receive a 6-digit SMS verification code.</small>
                 </label>
 
                 <button className="primary-btn full" disabled={authBusy}>
@@ -7236,8 +7228,8 @@ function AuthScreen(p) {
                   Verify Code & Unlock Space <ArrowRight size={16}/>
                 </button>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <button type="button" className="text-btn" onClick={()=>setAuthStep('phone')}>
-                    ← Change number or email
+                  <button type="button" className="text-btn" onClick={()=>{resetRecaptchaVerifier('recaptcha-container');setAuthStep('phone');setAuthError?.('');setAuthMessage?.('')}}>
+                    ← Change mobile number
                   </button>
                   <button type="button" className="text-btn" onClick={(e) => startOtp(e, 'login')}>
                     Resend Code ↻
@@ -7348,7 +7340,7 @@ function AuthScreen(p) {
               {authBusy ? <span className="spinner"/> : <ShieldCheck size={16}/>}
               Verify OTP <ArrowRight size={16}/>
             </button>
-            <button type="button" className="text-btn" onClick={()=>setAuthStep('phone')}>
+            <button type="button" className="text-btn" onClick={()=>{resetRecaptchaVerifier('recaptcha-container');setAuthStep('phone');setAuthError?.('');setAuthMessage?.('')}}>
               ← Change mobile number
             </button>
           </form>
@@ -7384,6 +7376,8 @@ function AuthScreen(p) {
             </button>
           </form>
         )}
+
+        <div id="recaptcha-container" style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden', pointerEvents: 'none' }} />
 
         <div className="auth-foot">
           <ShieldCheck size={14}/> Photos & videos are kept in your private shared space.
