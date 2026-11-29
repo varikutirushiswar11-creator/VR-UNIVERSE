@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v64 - Account Registration with Email OTP + Phone + Password)
-const CACHE_NAME = 'our-universe-offline-v64'
+// Service Worker for Our Little Universe PWA (v65 - Accurate SMTP Rate-Limit Error Copy)
+const CACHE_NAME = 'our-universe-offline-v65'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-CxBSzOi7.js',
+  '/assets/index-BgZZcjWg.js',
   '/assets/vendor-react-IVDc1kwP.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-CWn5SakM.js',
-  '/assets/partnerSync-toWRudeF.js',
+  '/assets/partnerSync-B3whDtAK.js',
   '/assets/bundler-OgRo1EgG.js',
   '/assets/index-B934QGD6.css'
 ]

@@ -42,7 +42,7 @@ export function friendlyEmailOtpError(err) {
   const msg = String(err?.message || '')
 
   if (status === 429 || code === 'over_email_send_rate_limit' || /rate limit|too many requests|once every/i.test(msg)) {
-    return 'Please wait about 60 seconds before requesting another email, or check your inbox/spam for the code already sent.'
+    return 'Supabase free email limit reached (2 emails/hour on default SMTP). Add Custom SMTP (e.g. Gmail App Password) in Supabase Auth settings for unlimited OTP emails, or wait ~1 hour.'
   }
   if (code === 'otp_expired' || /expired/i.test(msg)) {
     return 'This verification code has expired. Tap Resend Code to receive a fresh email.'

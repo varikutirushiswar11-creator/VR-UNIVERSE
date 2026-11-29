@@ -32,8 +32,8 @@ test('Email OTP: resolveAccountKey prevents collisions across @gmail emails and 
 })
 
 test('Email OTP: friendlyEmailOtpError translates rate-limit, expired, and invalid token errors', () => {
-  assert.match(friendlyEmailOtpError({ status: 429 }), /60 seconds/i)
-  assert.match(friendlyEmailOtpError({ code: 'over_email_send_rate_limit' }), /60 seconds/i)
+  assert.match(friendlyEmailOtpError({ status: 429 }), /2 emails\/hour|Custom SMTP/i)
+  assert.match(friendlyEmailOtpError({ code: 'over_email_send_rate_limit' }), /2 emails\/hour|Custom SMTP/i)
   assert.match(friendlyEmailOtpError({ code: 'otp_expired' }), /expired/i)
   assert.match(friendlyEmailOtpError({ message: 'Token has expired or is invalid' }), /expired/i)
   assert.match(friendlyEmailOtpError({ message: 'Invalid token' }), /Invalid verification code/i)
