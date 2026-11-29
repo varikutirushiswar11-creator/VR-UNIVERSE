@@ -12,6 +12,8 @@ import { configured, supabase } from './supabase'
 import {
   isValidEmail,
   resolveAccountKey,
+  findUserByIdentifier,
+  syncSupabasePhoneMetadata,
   friendlyEmailOtpError,
   dispatchSupabaseEmailOtp,
   verifySupabaseEmailOtp
@@ -140,6 +142,7 @@ const INITIAL_USERS = [
   {
     id: 'usr_1792911976424',
     phone: '9652466818',
+    email: 'varikutirushiswar11@gmail.com',
     name: 'Rishi (9652466818)',
     password: 'password123',
     invite_code: 'VR-6818WW',
@@ -174,11 +177,13 @@ function deduplicateUsers(usersList) {
       const existingRealPass = existing.password && existing.password !== 'password123'
       const chosenPass = hasRealPass ? u.password : (existingRealPass ? existing.password : (u.password || existing.password || 'password123'))
       const chosenName = (u.name && u.name !== 'VR') ? u.name : (existing.name || u.name || 'VR')
+      const chosenEmail = u.email || existing.email
       const chosenAvatar = u.profile_image || existing.profile_image
       const chosenInvite = existing.invite_code || u.invite_code || generateUniqueInviteCode(canon)
       map.set(canon, {
         ...existing,
         ...u,
+        email: chosenEmail,
         password: chosenPass,
         name: chosenName,
         profile_image: chosenAvatar,
@@ -479,6 +484,7 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(false)
   const [cloudSyncProgress, setCloudSyncProgress] = useState({ active: false, percent: 0, current: 0, total: 0 })
   const [phone, setPhone] = useState('')
+  const [email, setEmail] = useState('')
   const [otp, setOtp] = useState('')
   const [pendingOtp, setPendingOtp] = useState('')
   const [password, setPassword] = useState('')
@@ -1854,8 +1860,11 @@ export default function App() {
     supabase.auth.getSession().then(({ data }) => {
       if (data?.session?.user) {
         const saved = localStorage.getItem('our_universe_current_user')
-        if (!saved && (data.session.user.email || data.session.user.phone)) {
-          completeUserLogin(data.session.user.email || data.session.user.phone)
+        if (!saved) {
+          const metaPhone = data.session.user.user_metadata?.phone
+          const sessEmail = data.session.user.email
+          const idKey = metaPhone || sessEmail || data.session.user.phone
+          if (idKey) completeUserLogin(idKey, sessEmail || '')
         }
       }
       setAuthLoading(false)
@@ -1864,8 +1873,11 @@ export default function App() {
     const { data: listener } = supabase.auth.onAuthStateChange((event, s) => {
       if (event === 'SIGNED_IN' && s?.user) {
         const saved = localStorage.getItem('our_universe_current_user')
-        if (!saved && (s.user.email || s.user.phone)) {
-          completeUserLogin(s.user.email || s.user.phone)
+        if (!saved) {
+          const metaPhone = s.user.user_metadata?.phone
+          const sessEmail = s.user.email
+          const idKey = metaPhone || sessEmail || s.user.phone
+          if (idKey) completeUserLogin(idKey, sessEmail || '')
         }
       }
     })
@@ -2441,23 +2453,23 @@ export default function App() {
     setIsPlaying(!isPlaying)
   }
 
-  async function completeUserLogin(matchedOrPhone) {
+  async function completeUserLogin(matchedOrPhone, optionalEmail = '') {
     let users = getSavedUsers()
     let matched = (typeof matchedOrPhone === 'object' && matchedOrPhone !== null) ? matchedOrPhone : null
     const targetPhone = matched ? matched.phone : String(matchedOrPhone || '').trim()
+    const cleanOptionalEmail = String(optionalEmail || '').trim().toLowerCase()
     const isEmailInput = targetPhone.includes('@')
-    const cleanCanon = isEmailInput
-      ? (targetPhone.toLowerCase() === 'varikutirushiswar11@gmail.com' ? '9652466818' : targetPhone.toLowerCase().replace(/[^\w]/g, '_'))
-      : getCanonicalPhone(targetPhone)
+    const cleanCanon = resolveAccountKey(targetPhone)
 
     if (!matched) {
-      matched = users.find(u => getCanonicalPhone(u.phone) === cleanCanon || (isEmailInput && u.phone === targetPhone))
+      matched = findUserByIdentifier(users, targetPhone) || (cleanOptionalEmail ? findUserByIdentifier(users, cleanOptionalEmail) : null)
       if (!matched && configured && supabase) {
         try {
           const { data: cloudUsers } = await supabase.from('users').select('*')
           if (cloudUsers && cloudUsers.length > 0) {
-            matched = cloudUsers.find(u => getCanonicalPhone(u.phone) === cleanCanon || (isEmailInput && u.phone === targetPhone))
+            matched = findUserByIdentifier(cloudUsers, targetPhone) || (cleanOptionalEmail ? findUserByIdentifier(cloudUsers, cleanOptionalEmail) : null)
             if (matched) {
+              if (cleanOptionalEmail && !matched.email) matched.email = cleanOptionalEmail
               users.push(matched)
               localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
             }
@@ -2468,32 +2480,38 @@ export default function App() {
       }
     }
 
-    const isPrimaryCouple = cleanCanon === '9652466818' || cleanCanon === '7287868393'
+    const finalCanon = matched ? resolveAccountKey(matched.phone) : cleanCanon
+    const isPrimaryCouple = finalCanon === '9652466818' || finalCanon === '7287868393'
 
     if (!matched) {
       matched = {
-        id: isPrimaryCouple ? (cleanCanon === '9652466818' ? 'usr_1792911976424' : 'usr_1792911976425') : ('usr_' + Date.now()),
-        phone: isEmailInput && cleanCanon === '9652466818' ? '9652466818' : targetPhone,
+        id: isPrimaryCouple ? (finalCanon === '9652466818' ? 'usr_1792911976424' : 'usr_1792911976425') : ('usr_' + Date.now()),
+        phone: isEmailInput && finalCanon === '9652466818' ? '9652466818' : targetPhone,
+        email: cleanOptionalEmail || (isEmailInput ? targetPhone.toLowerCase() : ''),
         password: '',
-        invite_code: generateUniqueInviteCode(cleanCanon || targetPhone),
+        invite_code: generateUniqueInviteCode(finalCanon || targetPhone),
         createdAt: new Date().toISOString()
       }
       users.push(matched)
+      localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
+    } else if (cleanOptionalEmail && !matched.email) {
+      matched.email = cleanOptionalEmail
+      users = users.map(u => (u.id === matched.id ? { ...u, email: cleanOptionalEmail } : u))
       localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
     }
 
     // Ensure matched user has their permanent unique invite code
     if (!matched.invite_code) {
       matched.invite_code = generateUniqueInviteCode(matched.phone)
-      localStorage.setItem('our_universe_users', JSON.stringify(users))
+      localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
     }
 
-    // Upsert into Supabase Cloud
+    // Upsert into Supabase Cloud (uses strict public.users schema columns)
     if (configured && supabase) {
       supabase.from('users').upsert({
         id: matched.id,
         phone: matched.phone,
-        password: matched.password,
+        password: matched.password || '',
         invite_code: matched.invite_code
       }).then(null, () => {})
     }
@@ -2505,6 +2523,7 @@ export default function App() {
     setAuthError('')
     setAuthMessage('')
     setPhone('')
+    setEmail('')
     setOtp('')
     setPassword('')
     setConfirmPassword('')
@@ -2600,31 +2619,43 @@ export default function App() {
   async function startOtp(e, targetMode = 'login') {
     if (e?.preventDefault) e.preventDefault()
     setAuthError(''); setAuthMessage('')
-    const rawEmail = (phone || '').trim().toLowerCase()
+    const rawEmail = (email || phone || '').trim().toLowerCase()
 
     if (!isValidEmail(rawEmail)) {
       setAuthError('Please enter a valid email address.')
       return
     }
 
-    const canonKey = getCanonicalPhone(rawEmail)
-
-    // Security guard: Ensure email cannot be registered more than once when creating account
     if (targetMode === 'register') {
+      const rawPhone = (phone || '').trim()
+      const digitsOnly = rawPhone.replace(/\D/g, '')
+      if (!digitsOnly || digitsOnly.length < 8 || digitsOnly.length > 15) {
+        setAuthError('Please enter a valid 10-digit mobile number along with your email.')
+        return
+      }
+      const canonPhone = getCanonicalPhone(rawPhone)
+
       try {
         const users = getSavedUsers()
-        let existing = users.find(u => getCanonicalPhone(u.phone) === canonKey || String(u.phone || '').toLowerCase() === rawEmail)
+        let existing = findUserByIdentifier(users, canonPhone) || findUserByIdentifier(users, rawEmail)
         if (!existing && configured && supabase) {
           try {
-            const { data: cloudUsers } = await supabase.from('users').select('id, phone').eq('phone', rawEmail)
-            if (cloudUsers && cloudUsers.length > 0) existing = cloudUsers[0]
+            const { data: cloudUsers } = await supabase.from('users').select('id, phone')
+            if (cloudUsers && cloudUsers.length > 0) {
+              existing = findUserByIdentifier(cloudUsers, canonPhone) || findUserByIdentifier(cloudUsers, rawEmail)
+            }
           } catch {}
         }
         if (existing) {
-          setAuthError(`This email (${rawEmail}) is already registered! Please switch to the "Sign In" tab to log in.`)
+          setAuthError('This mobile number or email is already registered! Switch to Sign In to log in with your password or reset via Email OTP.')
           return
         }
       } catch {}
+
+      setEmail(rawEmail)
+      setPhone(canonPhone)
+    } else {
+      setEmail(rawEmail)
     }
 
     setAuthBusy(true)
@@ -2647,17 +2678,22 @@ export default function App() {
     }
     setAuthBusy(true)
 
-    const rawEmail = (phone || '').trim().toLowerCase()
+    const rawEmail = (email || phone || '').trim().toLowerCase()
+    const cleanPhone = getCanonicalPhone(phone) || phone.trim()
 
     try {
-      await confirmEmailOtp(rawEmail, cleanOtp)
+      const verifyResult = await verifySupabaseEmailOtp(supabase, rawEmail, cleanOtp)
 
-      if (targetMode === 'login' || (targetMode !== 'register' && loginMethod === 'otp')) {
-        await completeUserLogin(rawEmail)
-        setAuthStep('done')
-      } else {
+      if (targetMode === 'register') {
+        await syncSupabasePhoneMetadata(supabase, rawEmail, cleanPhone)
         setAuthStep('password')
-        setAuthMessage('Email verified! Now set your password.')
+        setAuthMessage('Email verified! Now set a password for mobile number login.')
+      } else {
+        const metaPhone = verifyResult?.user?.user_metadata?.phone
+        const localMatched = findUserByIdentifier(getSavedUsers(), rawEmail)
+        const resolvedId = metaPhone || localMatched?.phone || rawEmail
+        await completeUserLogin(resolvedId, rawEmail)
+        setAuthStep('done')
       }
     } catch (err) {
       setAuthError(friendlyEmailOtpError(err))
@@ -2679,21 +2715,23 @@ export default function App() {
     setAuthBusy(true)
 
     setTimeout(async () => {
-      const cleanPhone = phone.trim()
+      const cleanPhone = getCanonicalPhone(phone.trim()) || phone.trim()
+      const cleanEmail = email.trim().toLowerCase()
       let users = getSavedUsers()
 
       // Generate the permanent unique invite code for this mobile number (never changes)
       const uniqueInviteCode = generateUniqueInviteCode(cleanPhone)
 
-      let user = users.find(u => getCanonicalPhone(u.phone) === getCanonicalPhone(cleanPhone))
-      if (user) {
-        setAuthError('This mobile number is already registered! One mobile number can only have one secure account. Please switch to the "Sign In" tab to log in.')
+      let existing = findUserByIdentifier(users, cleanPhone) || (cleanEmail ? findUserByIdentifier(users, cleanEmail) : null)
+      if (existing) {
+        setAuthError('This mobile number or email is already registered! Please switch to Sign In to log in.')
         setAuthBusy(false)
         return
       }
-      user = {
+      const user = {
         id: 'usr_' + Date.now(),
         phone: cleanPhone,
+        email: cleanEmail,
         password: password,
         invite_code: uniqueInviteCode,
         createdAt: new Date().toISOString()
@@ -2706,7 +2744,7 @@ export default function App() {
       localStorage.setItem('our_universe_seeded', 'true')
       localStorage.setItem('our_universe_current_user', JSON.stringify({ user }))
 
-      // Save user to Supabase Cloud public.users table!
+      // Save user to Supabase Cloud public.users table & Auth metadata
       if (configured && supabase) {
         try {
           await supabase.from('users').upsert({
@@ -2715,6 +2753,12 @@ export default function App() {
             password: password,
             invite_code: uniqueInviteCode
           })
+          if (cleanEmail) {
+            await syncSupabasePhoneMetadata(supabase, cleanEmail, cleanPhone, {
+              invite_code: uniqueInviteCode,
+              user_id: user.id
+            })
+          }
         } catch (uCloudErr) {
           console.warn('Cloud user save warning:', uCloudErr)
         }
@@ -2723,6 +2767,8 @@ export default function App() {
       setSession({ user })
       setPassword('')
       setConfirmPassword('')
+      setPhone('')
+      setEmail('')
       setAuthStep('done')
       setAuthBusy(false)
 
@@ -2802,27 +2848,23 @@ export default function App() {
     const formEl = e.currentTarget || e.target
     const formPhone = formEl?.querySelector?.('input[placeholder*="Mobile"], input[type="tel"], input:not([type="password"])')?.value || ''
     const formPass = formEl?.querySelector?.('input[type="password"]')?.value || ''
-    const cleanPhone = (phone || formPhone).trim()
+    const cleanInput = (phone || formPhone).trim()
     const activePass = password || formPass
-    if (!cleanPhone || !activePass) {
-      setAuthError('Enter your mobile number and password.')
+    if (!cleanInput || !activePass) {
+      setAuthError('Enter your registered mobile number (or email) and password.')
       return
     }
     setAuthBusy(true)
 
     let users = getSavedUsers()
-    const isEmailInput = cleanPhone.includes('@')
-    const cleanCanon = isEmailInput
-      ? (cleanPhone.toLowerCase() === 'varikutirushiswar11@gmail.com' ? '9652466818' : cleanPhone.toLowerCase())
-      : getCanonicalPhone(cleanPhone)
-    let matched = users.find(u => getCanonicalPhone(u.phone) === cleanCanon || (isEmailInput && u.phone === cleanPhone))
+    let matched = findUserByIdentifier(users, cleanInput)
 
     // Check Cloud users table across all devices (matches with/without country code, spaces, leading 0)
     if (!matched && configured && supabase) {
       try {
         const { data: cloudUsers } = await supabase.from('users').select('*')
         if (cloudUsers && cloudUsers.length > 0) {
-          matched = cloudUsers.find(u => getCanonicalPhone(u.phone) === cleanCanon || (isEmailInput && u.phone === cleanPhone))
+          matched = findUserByIdentifier(cloudUsers, cleanInput)
           if (matched) {
             users.push(matched)
             localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
@@ -2834,7 +2876,7 @@ export default function App() {
     }
 
     if (!matched) {
-      setAuthError('No account found with this phone number. Please click "Create Journey" to register.')
+      setAuthError('No account found with this mobile number or email. Tap "Create Journey" to register.')
       setAuthBusy(false)
       return
     }
@@ -2844,7 +2886,7 @@ export default function App() {
       return
     }
 
-    await completeUserLogin(matched)
+    await completeUserLogin(matched, matched.email || (cleanInput.includes('@') ? cleanInput : ''))
   }
 
   async function startResetOtp(e) {
@@ -2852,39 +2894,13 @@ export default function App() {
     setAuthError('')
     setAuthMessage('')
     const formEmail = e?.target?.closest?.('form')?.querySelector?.('input')?.value
-    const cleanEmail = (formEmail || phone || '').trim().toLowerCase()
-    setPhone(cleanEmail)
+    const cleanEmail = (formEmail || email || phone || '').trim().toLowerCase()
     if (!isValidEmail(cleanEmail)) {
       setAuthError('Please enter your registered email address.')
       return
     }
-
+    setEmail(cleanEmail)
     setAuthBusy(true)
-
-    let users = getSavedUsers()
-    const cleanCanon = getCanonicalPhone(cleanEmail)
-    let matched = users.find(u => getCanonicalPhone(u.phone) === cleanCanon || String(u.phone || '').toLowerCase() === cleanEmail)
-
-    if (!matched && configured && supabase) {
-      try {
-        const { data: cloudUsers } = await supabase.from('users').select('*')
-        if (cloudUsers && cloudUsers.length > 0) {
-          matched = cloudUsers.find(u => getCanonicalPhone(u.phone) === cleanCanon || String(u.phone || '').toLowerCase() === cleanEmail)
-          if (matched) {
-            users.push(matched)
-            localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
-          }
-        }
-      } catch (fErr) {
-        console.warn('Cloud user query warning:', fErr)
-      }
-    }
-
-    if (!matched) {
-      setAuthError(`No account found for email ${cleanEmail}. Please check your email or tap "Create Journey" to register.`)
-      setAuthBusy(false)
-      return
-    }
 
     try {
       setPassword('')
@@ -2910,12 +2926,17 @@ export default function App() {
     }
     setAuthBusy(true)
 
-    const cleanEmail = (phone || '').trim().toLowerCase()
+    const cleanEmail = (email || phone || '').trim().toLowerCase()
 
     try {
-      await confirmEmailOtp(cleanEmail, cleanOtp)
+      const verifyResult = await verifySupabaseEmailOtp(supabase, cleanEmail, cleanOtp)
+      const metaPhone = verifyResult?.user?.user_metadata?.phone
+      const localMatched = findUserByIdentifier(getSavedUsers(), cleanEmail)
+      const resolvedPhone = metaPhone || localMatched?.phone || resolveAccountKey(cleanEmail)
+      if (resolvedPhone) setPhone(resolvedPhone)
+      setEmail(cleanEmail)
       setAuthStep('reset_password')
-      setAuthMessage('Email verified! Now set your new password.')
+      setAuthMessage('Email verified! Set a new password below, or sign in directly.')
     } catch (err) {
       setAuthError(friendlyEmailOtpError(err))
     } finally {
@@ -2942,16 +2963,16 @@ export default function App() {
     setAuthBusy(true)
 
     setTimeout(async () => {
-      const cleanPhone = phone.trim()
-      const cleanCanon = getCanonicalPhone(cleanPhone)
+      const cleanEmail = email.trim().toLowerCase()
+      const cleanPhone = getCanonicalPhone(phone.trim()) || phone.trim() || resolveAccountKey(cleanEmail)
       let users = getSavedUsers()
-      let matched = users.find(u => getCanonicalPhone(u.phone) === cleanCanon)
+      let matched = findUserByIdentifier(users, cleanPhone) || (cleanEmail ? findUserByIdentifier(users, cleanEmail) : null)
 
       if (!matched && configured && supabase) {
         try {
           const { data: cloudUsers } = await supabase.from('users').select('*')
           if (cloudUsers && cloudUsers.length > 0) {
-            matched = cloudUsers.find(u => getCanonicalPhone(u.phone) === cleanCanon)
+            matched = findUserByIdentifier(cloudUsers, cleanPhone) || (cleanEmail ? findUserByIdentifier(cloudUsers, cleanEmail) : null)
           }
         } catch {}
       }
@@ -2960,83 +2981,46 @@ export default function App() {
         matched = {
           id: 'usr_' + Date.now(),
           phone: cleanPhone,
-          password: password,
+          email: cleanEmail,
+          password: p1,
           invite_code: generateUniqueInviteCode(cleanPhone),
           createdAt: new Date().toISOString()
         }
+        users.push(matched)
       } else {
-        matched.password = password
-        if (!matched.invite_code) {
-          matched.invite_code = generateUniqueInviteCode(matched.phone)
+        matched = {
+          ...matched,
+          email: matched.email || cleanEmail,
+          password: p1,
+          invite_code: matched.invite_code || generateUniqueInviteCode(matched.phone)
         }
+        users = users.map(u => (u.id === matched.id ? matched : u))
       }
 
-      const userIdx = users.findIndex(u => getCanonicalPhone(u.phone) === cleanCanon)
-      if (userIdx !== -1) {
-        users[userIdx].password = password
-        users[userIdx].invite_code = matched.invite_code
-      } else {
-        users.push(matched)
-      }
       localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
-      localStorage.setItem('our_universe_current_user', JSON.stringify({ user: matched }))
 
       if (configured && supabase) {
         try {
-          supabase.from('users').upsert({
+          await supabase.from('users').upsert({
             id: matched.id,
             phone: matched.phone,
-            password: password,
+            password: p1,
             invite_code: matched.invite_code
-          }).then(null, () => {})
+          })
+          if (cleanEmail) {
+            await syncSupabasePhoneMetadata(supabase, cleanEmail, matched.phone, {
+              invite_code: matched.invite_code,
+              user_id: matched.id
+            })
+          }
         } catch (uErr) {
           console.warn('Cloud user password update error:', uErr)
         }
       }
 
-      const spaces = JSON.parse(localStorage.getItem('our_universe_spaces') || '{}')
-      const spaceMap = JSON.parse(localStorage.getItem('our_universe_user_space') || '{}')
-      const spaceId = spaceMap[matched.id]
-
-      let targetSpace = spaceId && spaces[spaceId]
-      if (!targetSpace && configured && supabase) {
-        try {
-          const { data: cSpace } = await supabase.from('spaces').select('*').eq('invite_code', matched.invite_code).maybeSingle()
-          if (cSpace) targetSpace = cSpace
-        } catch {}
-      }
-
-      if (!targetSpace) {
-        const userSpaceId = 'space_' + matched.id
-        targetSpace = spaces[userSpaceId] || {
-          id: userSpaceId,
-          name: 'Our Little Universe',
-          invite_code: matched.invite_code,
-          theme_key: 'rose',
-          owner_id: matched.id,
-          owner_phone: matched.phone,
-          created_at: matched.createdAt || new Date().toISOString()
-        }
-        spaces[targetSpace.id] = targetSpace
-        spaceMap[matched.id] = targetSpace.id
-        localStorage.setItem('our_universe_spaces', JSON.stringify(spaces))
-        localStorage.setItem('our_universe_user_space', JSON.stringify(spaceMap))
-      }
-
-      localStorage.setItem('our_universe_active_space', JSON.stringify(targetSpace))
-      setSpace(targetSpace)
-      setSession({ user: matched })
-      setPassword('')
-      setConfirmPassword('')
-      setAuthStep('done')
-      setAuthBusy(false)
-      setShowWelcome(false)
-      setNotice('Password reset successfully! Welcome back to your universe ♡')
-
-      if (configured && supabase) {
-        loadWorkspace({ user: matched }, targetSpace)
-      }
-    }, 350)
+      await completeUserLogin(matched, cleanEmail)
+      setNotice('Password updated! Welcome back to your universe ♡')
+    }, 250)
   }
 
   async function loadWorkspace(overrideSession = null, overrideSpace = null) {
@@ -3759,6 +3743,7 @@ export default function App() {
     setShowWelcome(true)
     setAuthStep('phone')
     setPhone('')
+    setEmail('')
     setPassword('')
     setConfirmPassword('')
     setOtp('')
@@ -3830,6 +3815,7 @@ export default function App() {
     return (
       <AuthScreen
         phone={phone} setPhone={setPhone}
+        email={email} setEmail={setEmail}
         otp={otp} setOtp={setOtp}
         pendingOtp={pendingOtp}
         password={password} setPassword={setPassword}
@@ -3847,6 +3833,7 @@ export default function App() {
         startResetOtp={startResetOtp}
         verifyResetOtp={verifyResetOtp}
         saveNewPassword={saveNewPassword}
+        completeUserLogin={completeUserLogin}
         loginMethod={loginMethod}
         setLoginMethod={setLoginMethod}
         supabaseSetupGuide={supabaseSetupGuide}
@@ -6931,6 +6918,7 @@ function AuthScreen(p) {
 
   const {
     phone, setPhone,
+    email, setEmail,
     otp, setOtp, pendingOtp,
     password, setPassword,
     confirmPassword, setConfirmPassword,
@@ -6940,6 +6928,7 @@ function AuthScreen(p) {
     startOtp, verifyOtp,
     setAccountPassword, signInPassword,
     startResetOtp, verifyResetOtp, saveNewPassword,
+    completeUserLogin,
     loginMethod = 'otp', setLoginMethod,
     supabaseSetupGuide, setSupabaseSetupGuide,
     onBackToWelcome
@@ -6996,7 +6985,7 @@ function AuthScreen(p) {
               : 'Choose a new secure password of at least 6 characters.'
             : authStep === 'otp'
             ? 'Enter the 6-digit verification code sent to your email.'
-            : 'Enter your email address to create your private space.'}
+            : 'Enter your email & mobile number to create your private space.'}
         </p>
 
         <div className="auth-tabs">
@@ -7073,8 +7062,8 @@ function AuthScreen(p) {
                 Registered email address
                 <input
                   type="email"
-                  value={phone}
-                  onChange={e=>setPhone(e.target.value)}
+                  value={email}
+                  onChange={e=>setEmail(e.target.value)}
                   placeholder="Enter your email address"
                   autoComplete="email"
                   required
@@ -7147,6 +7136,15 @@ function AuthScreen(p) {
               </button>
               <button
                 type="button"
+                className="outline-btn full"
+                disabled={authBusy}
+                onClick={() => completeUserLogin(phone || email, email)}
+                style={{ fontSize: '13px', borderColor: 'rgba(255, 139, 168, 0.45)', background: 'rgba(255, 139, 168, 0.08)', color: '#ffb3c0' }}
+              >
+                Skip reset & sign in directly
+              </button>
+              <button
+                type="button"
                 className="text-btn"
                 onClick={() => { setMode('login'); setAuthStep('phone'); setAuthError?.(''); setAuthMessage?.(''); }}
               >
@@ -7162,8 +7160,8 @@ function AuthScreen(p) {
                   Email address
                   <input
                     type="email"
-                    value={phone}
-                    onChange={e=>setPhone(e.target.value)}
+                    value={email}
+                    onChange={e=>setEmail(e.target.value)}
                     placeholder="Enter your email address"
                     autoComplete="email"
                     required
@@ -7285,13 +7283,24 @@ function AuthScreen(p) {
               Email address
               <input
                 type="email"
-                value={phone}
-                onChange={e=>setPhone(e.target.value)}
+                value={email}
+                onChange={e=>setEmail(e.target.value)}
                 placeholder="Enter your email address"
                 autoComplete="email"
                 required
               />
-              <small>Enter your email address to receive a 6-digit verification code.</small>
+            </label>
+            <label>
+              Mobile number
+              <input
+                type="tel"
+                value={phone}
+                onChange={e=>setPhone(e.target.value)}
+                placeholder="Enter 10-digit mobile number"
+                autoComplete="tel"
+                required
+              />
+              <small>Verify your email with OTP, and use this mobile number + password to sign back in anytime.</small>
             </label>
             <button className="primary-btn full" disabled={authBusy}>
               {authBusy ? <span className="spinner"/> : <Mail size={16}/>}

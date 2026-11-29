@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   isValidEmail,
   resolveAccountKey,
+  findUserByIdentifier,
+  syncSupabasePhoneMetadata,
   friendlyEmailOtpError,
   dispatchSupabaseEmailOtp,
   verifySupabaseEmailOtp
@@ -80,3 +82,38 @@ test('Email OTP: verifySupabaseEmailOtp supports Magic Link session confirmation
   assert.equal(res.verified, true)
   assert.equal(res.user.email, 'varikutirushiswar11@gmail.com')
 })
+
+test('Email OTP: findUserByIdentifier locates account by registered phone OR email cleanly', () => {
+  const users = [
+    { id: 'u1', phone: '9652466818', email: 'varikutirushiswar11@gmail.com', password: 'secret' },
+    { id: 'u2', phone: '9876501234', email: 'newuser@example.com', password: 'mypassword' }
+  ]
+
+  assert.equal(findUserByIdentifier(users, '9876501234')?.id, 'u2')
+  assert.equal(findUserByIdentifier(users, '+91 98765 01234')?.id, 'u2')
+  assert.equal(findUserByIdentifier(users, 'NEWUSER@example.com')?.id, 'u2')
+  assert.equal(findUserByIdentifier(users, 'varikutirushiswar11@gmail.com')?.id, 'u1')
+  assert.equal(findUserByIdentifier(users, 'unknown@example.com'), null)
+})
+
+test('Email OTP: syncSupabasePhoneMetadata stores linked phone metadata cleanly', async () => {
+  let savedPayload = null
+  const mockSupabase = {
+    auth: {
+      async updateUser(payload) {
+        savedPayload = payload
+        return { data: { user: { user_metadata: payload.data } }, error: null }
+      }
+    }
+  }
+
+  await syncSupabasePhoneMetadata(mockSupabase, 'NewUser@Example.com', '9876501234', { invite_code: 'VR-1234AB' })
+  assert.deepEqual(savedPayload, {
+    data: {
+      email: 'newuser@example.com',
+      phone: '9876501234',
+      invite_code: 'VR-1234AB'
+    }
+  })
+})
+

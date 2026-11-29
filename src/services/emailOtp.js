@@ -114,3 +114,40 @@ export async function verifySupabaseEmailOtp(supabaseClient, rawEmail, token) {
 
   throw error || new Error('Invalid verification code.')
 }
+
+/**
+ * Matches a user record by either registered email or canonical phone number.
+ */
+export function findUserByIdentifier(users, identifier) {
+  if (!Array.isArray(users) || !identifier) return null
+  const clean = String(identifier).trim()
+  const lower = clean.toLowerCase()
+  const key = resolveAccountKey(clean)
+
+  return users.find((u) => {
+    if (!u) return false
+    const uEmail = String(u.email || '').trim().toLowerCase()
+    const uPhone = String(u.phone || '').trim()
+    if (clean.includes('@')) {
+      return (uEmail && uEmail === lower) || uPhone.toLowerCase() === lower || resolveAccountKey(uPhone) === key
+    }
+    return resolveAccountKey(uPhone) === key || (uEmail && uEmail === lower)
+  }) || null
+}
+
+/**
+ * Persists registered phone/invite metadata inside Supabase Auth user_metadata.
+ */
+export async function syncSupabasePhoneMetadata(supabaseClient, email, phone, extra = {}) {
+  if (!supabaseClient?.auth?.updateUser) return
+  try {
+    await supabaseClient.auth.updateUser({
+      data: {
+        email: String(email || '').trim().toLowerCase(),
+        phone: String(phone || '').trim(),
+        ...extra
+      }
+    })
+  } catch {}
+}
+
