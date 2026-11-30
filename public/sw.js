@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v73 - Remove Offline Filter Pill on Top)
-const CACHE_NAME = 'our-universe-offline-v73'
+// Service Worker for Our Little Universe PWA (v74 - Remove Bottom Upload Banner)
+const CACHE_NAME = 'our-universe-offline-v74'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,12 +22,12 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-JF4L1yRl.js',
-  '/assets/vendor-react-BwhiW2co.js',
+  '/assets/index-PgeolQMW.js',
+  '/assets/vendor-react-BL_ssQL1.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
-  '/assets/vendor-icons-DImWuxSe.js',
-  '/assets/partnerSync-DRBZ7fnP.js',
-  '/assets/bundler-UakzycFa.js',
+  '/assets/vendor-icons-DosG6l4B.js',
+  '/assets/partnerSync-DHJyLqJa.js',
+  '/assets/bundler-yv0TojvJ.js',
   '/assets/index-U7ZVEsrg.css'
 ]
 

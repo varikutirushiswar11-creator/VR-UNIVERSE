@@ -5527,21 +5527,6 @@ export default function App() {
             </button>
           </div>
         </section>
-
-        {/* "Save a moment to your universe" Upload Banner (Image 2 Bottom) */}
-        <section className="upload-banner">
-          <div className="upload-icon">
-            <Upload size={22}/>
-          </div>
-          <div className="upload-copy">
-            <strong>Save a moment to your universe</strong>
-            <span>Photos and videos stay private and are only available to your shared space.</span>
-          </div>
-          <button className="primary-btn" onClick={() => fileRef.current?.click()} disabled={uploadBusy}>
-            {uploadBusy ? <span className="spinner"/> : <Plus size={16}/>}
-            Choose photos & videos
-          </button>
-        </section>
       </>
     )
   }
