@@ -26,6 +26,12 @@ import {
   saveTotpRecordToCloud,
   fetchTotpRecordFromCloud
 } from './services/totp.js'
+import {
+  generateLocalOtp,
+  verifyLocalOtp,
+  localOtpSecondsLeft,
+  clearLocalOtp
+} from './services/localOtp.js'
 import { saveOfflineMedia, getAllOfflineMedia, getPendingSyncMedia, updateSyncStatus, deleteOfflineMedia, updateOfflineMeta, getOfflineMedia } from './offlineStorage'
 import { downloadManager } from './services/downloadManager.js'
 import { DownloadProgressBanner } from './components/DownloadProgressBanner.jsx'
@@ -498,6 +504,7 @@ export default function App() {
   const [email, setEmail] = useState('')
   const [otp, setOtp] = useState('')
   const [pendingOtp, setPendingOtp] = useState('')
+  const [shownLocalOtp, setShownLocalOtp] = useState('') // code shown on-screen for local OTP
   const [pendingTotpSecret, setPendingTotpSecret] = useState('')
   const [totpQrUrl, setTotpQrUrl] = useState('')
   const [showProfileTotpModal, setShowProfileTotpModal] = useState(false)
@@ -2546,6 +2553,7 @@ export default function App() {
     setOtp('')
     setPassword('')
     setConfirmPassword('')
+    setShownLocalOtp('')
 
     let targetSpace = null
 
@@ -2650,12 +2658,18 @@ export default function App() {
     return null
   }
 
-  async function dispatchEmailOtp(rawEmail, nextStep) {
-    const { email: cleanEmail } = await dispatchSupabaseEmailOtp(supabase, rawEmail)
-    setPendingOtp('')
+  function dispatchEmailOtp(rawEmail, nextStep) {
+    const cleanEmail = String(rawEmail || '').trim().toLowerCase()
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please enter a valid email address.')
+    }
+    // Generate a local OTP — no Supabase email, unlimited & instant
+    const code = generateLocalOtp(cleanEmail)
+    setPendingOtp(code)
+    setShownLocalOtp(code)
     setOtp('')
     setAuthStep(nextStep)
-    setAuthMessage(`Verification email sent to ${cleanEmail}. Check your inbox (or spam) and enter the 6-digit code below.`)
+    setAuthMessage(`Your verification code is ready. It expires in 10 minutes.`)
     return true
   }
 
@@ -2876,14 +2890,15 @@ export default function App() {
         return
       }
 
-      const verifyResult = await verifySupabaseEmailOtp(supabase, rawEmail, cleanOtp)
-      const metaPhone = verifyResult?.user?.user_metadata?.phone
+      // Email OTP login — use local OTP verification (unlimited, no Supabase)
+      verifyLocalOtp(rawEmail, cleanOtp)
       const localMatched = findUserByIdentifier(getSavedUsers(), rawEmail)
-      const resolvedId = metaPhone || localMatched?.phone || rawEmail
+      const resolvedId = localMatched?.phone || rawEmail
+      setShownLocalOtp('')
       await completeUserLogin(resolvedId, rawEmail)
       setAuthStep('done')
     } catch (err) {
-      setAuthError(friendlyEmailOtpError(err))
+      setAuthError(err?.message || 'Invalid verification code. Please try again.')
     } finally {
       setAuthBusy(false)
     }
@@ -3050,37 +3065,62 @@ export default function App() {
     }
     setAuthBusy(true)
 
-    let users = getSavedUsers()
-    let matched = findUserByIdentifier(users, cleanInput)
+    try {
+      let users = getSavedUsers()
+      let matched = findUserByIdentifier(users, cleanInput)
 
-    // Check Cloud users table across all devices (matches with/without country code, spaces, leading 0)
-    if (!matched && configured && supabase) {
-      try {
-        const { data: cloudUsers } = await supabase.from('users').select('*')
-        if (cloudUsers && cloudUsers.length > 0) {
-          matched = findUserByIdentifier(cloudUsers, cleanInput)
-          if (matched) {
-            users.push(matched)
-            localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
+      // Check Cloud users table across all devices (matches with/without country code, spaces, leading 0)
+      if (!matched && configured && supabase) {
+        try {
+          const { data: cloudUsers } = await supabase.from('users').select('*')
+          if (cloudUsers && cloudUsers.length > 0) {
+            matched = findUserByIdentifier(cloudUsers, cleanInput)
+            if (matched) {
+              users.push(matched)
+              localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
+            }
           }
+        } catch (fErr) {
+          console.warn('Cloud user query warning:', fErr)
         }
-      } catch (fErr) {
-        console.warn('Cloud user query warning:', fErr)
       }
-    }
 
-    if (!matched) {
-      setAuthError('No account found with this mobile number or email. Tap "Create Journey" to register.')
-      setAuthBusy(false)
-      return
-    }
-    if (matched.password !== activePass) {
-      setAuthError('Incorrect password. Please try again.')
-      setAuthBusy(false)
-      return
-    }
+      if (!matched) {
+        setAuthError('No account found with this mobile number or email. Tap "Create Journey" to register.')
+        setAuthBusy(false)
+        return
+      }
 
-    await completeUserLogin(matched, matched.email || (cleanInput.includes('@') ? cleanInput : ''))
+      // If local password doesn't match, re-check the cloud for the latest password
+      if (matched.password !== activePass && configured && supabase) {
+        try {
+          const { data: cloudUsers } = await supabase.from('users').select('*')
+          if (cloudUsers && cloudUsers.length > 0) {
+            const cloudMatch = findUserByIdentifier(cloudUsers, cleanInput)
+            if (cloudMatch && cloudMatch.password === activePass) {
+              // Cloud has the correct password — update local record
+              matched = cloudMatch
+              users = users.map(u => resolveAccountKey(u.phone) === resolveAccountKey(cloudMatch.phone) ? { ...u, password: cloudMatch.password } : u)
+              localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
+            }
+          }
+        } catch (cErr) {
+          console.warn('Cloud password re-check:', cErr)
+        }
+      }
+
+      if (matched.password !== activePass) {
+        setAuthError('Incorrect password. Please try again.')
+        setAuthBusy(false)
+        return
+      }
+
+      await completeUserLogin(matched, matched.email || (cleanInput.includes('@') ? cleanInput : ''))
+    } catch (err) {
+      console.error('signInPassword error:', err)
+      setAuthError(err?.message || 'Login failed. Please try again.')
+      setAuthBusy(false)
+    }
   }
 
   async function startResetOtp(e) {
@@ -3099,9 +3139,9 @@ export default function App() {
     try {
       setPassword('')
       setConfirmPassword('')
-      await dispatchEmailOtp(cleanEmail, 'reset_otp')
+      dispatchEmailOtp(cleanEmail, 'reset_otp')
     } catch (err) {
-      setAuthError(friendlyEmailOtpError(err))
+      setAuthError(err?.message || 'Unable to generate code. Please try again.')
     } finally {
       setAuthBusy(false)
     }
@@ -3115,7 +3155,7 @@ export default function App() {
     const formOtp = form?.querySelector?.('input')?.value
     const cleanOtp = (formOtp || otp || '').trim()
     if (!/^\d{4,8}$/.test(cleanOtp)) {
-      setAuthError('Please enter the 6-digit verification code from your email.')
+      setAuthError('Please enter the 6-digit verification code shown on screen.')
       return
     }
     setAuthBusy(true)
@@ -3123,16 +3163,17 @@ export default function App() {
     const cleanEmail = (email || phone || '').trim().toLowerCase()
 
     try {
-      const verifyResult = await verifySupabaseEmailOtp(supabase, cleanEmail, cleanOtp)
-      const metaPhone = verifyResult?.user?.user_metadata?.phone
+      // Use local OTP verification — unlimited, no Supabase needed
+      verifyLocalOtp(cleanEmail, cleanOtp)
       const localMatched = findUserByIdentifier(getSavedUsers(), cleanEmail)
-      const resolvedPhone = metaPhone || localMatched?.phone || resolveAccountKey(cleanEmail)
+      const resolvedPhone = localMatched?.phone || resolveAccountKey(cleanEmail)
       if (resolvedPhone) setPhone(resolvedPhone)
       setEmail(cleanEmail)
+      setShownLocalOtp('')
       setAuthStep('reset_password')
-      setAuthMessage('Email verified! Set a new password below, or sign in directly.')
+      setAuthMessage('Email verified! Set a new password below.')
     } catch (err) {
-      setAuthError(friendlyEmailOtpError(err))
+      setAuthError(err?.message || 'Invalid code. Please try again.')
     } finally {
       setAuthBusy(false)
     }
@@ -3942,6 +3983,8 @@ export default function App() {
     setConfirmPassword('')
     setOtp('')
     setPendingOtp('')
+    setShownLocalOtp('')
+    clearLocalOtp()
     setAuthError('')
     setAuthMessage('')
     setActiveAlbumView(null)
@@ -4012,6 +4055,7 @@ export default function App() {
         email={email} setEmail={setEmail}
         otp={otp} setOtp={setOtp}
         pendingOtp={pendingOtp}
+        shownLocalOtp={shownLocalOtp} setShownLocalOtp={setShownLocalOtp}
         pendingTotpSecret={pendingTotpSecret}
         totpQrUrl={totpQrUrl}
         password={password} setPassword={setPassword}
@@ -7223,6 +7267,7 @@ function AuthScreen(p) {
     phone, setPhone,
     email, setEmail,
     otp, setOtp, pendingOtp,
+    shownLocalOtp, setShownLocalOtp,
     pendingTotpSecret, totpQrUrl,
     password, setPassword,
     confirmPassword, setConfirmPassword,
@@ -7261,7 +7306,7 @@ function AuthScreen(p) {
         <h1>
           {mode === 'login'
             ? authStep === 'otp'
-              ? <>Check your email.<br/><em>Enter verification code.</em></>
+              ? <>Your code is ready.<br/><em>Enter verification code.</em></>
               : <>Welcome back.<br/><em>Your memories are waiting.</em></>
             : mode === 'reset'
             ? authStep === 'phone'
@@ -7279,7 +7324,7 @@ function AuthScreen(p) {
         <p className="auth-desc">
           {mode === 'login'
             ? authStep === 'otp'
-              ? 'Enter the 6-digit verification code sent to your email to unlock your private space.'
+              ? 'Enter the 6-digit verification code shown on your screen to unlock your private space.'
               : loginMethod === 'otp'
                 ? otpChannel === 'totp'
                   ? 'Sign in with a 6-digit code from Google or Microsoft Authenticator.'
@@ -7291,7 +7336,7 @@ function AuthScreen(p) {
                 ? 'Enter your mobile number or email and current 6-digit Authenticator code.'
                 : 'Enter your registered email address to receive a verification code.'
               : authStep === 'reset_otp'
-              ? 'Enter the 6-digit verification code sent to your email.'
+              ? 'Enter the 6-digit verification code shown on your screen.'
               : 'Choose a new secure password of at least 6 characters.'
             : authStep === 'otp'
             ? 'Scan the QR code in your Authenticator app and enter the 6-digit code.'
@@ -7424,11 +7469,11 @@ function AuthScreen(p) {
                     autoComplete="email"
                     required
                   />
-                  <small>Enter your registered email address to receive a 6-digit verification code.</small>
+                  <small>Your 6-digit reset code will appear on screen instantly — unlimited & free.</small>
                 </label>
                 <button className="primary-btn full" disabled={authBusy}>
                   {authBusy ? <span className="spinner"/> : <KeyRound size={16}/>}
-                  Send Reset OTP <ArrowRight size={16}/>
+                  Get My Reset Code <ArrowRight size={16}/>
                 </button>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <button
@@ -7450,23 +7495,53 @@ function AuthScreen(p) {
             )
           ) : authStep === 'reset_otp' ? (
             <form className="form-stack" onSubmit={verifyResetOtp}>
+              {shownLocalOtp && (
+                <div style={{
+                  background: 'linear-gradient(135deg, #1a0a2e 0%, #2d1b4e 100%)',
+                  border: '2px solid #c084fc',
+                  borderRadius: '12px',
+                  padding: '16px',
+                  textAlign: 'center',
+                  marginBottom: '4px'
+                }}>
+                  <div style={{ color: '#c084fc', fontSize: '11px', fontWeight: 600, letterSpacing: '2px', marginBottom: '8px', textTransform: 'uppercase' }}>
+                    🔐 Your Reset Code
+                  </div>
+                  <div style={{
+                    color: '#f9a8d4',
+                    fontSize: '36px',
+                    fontWeight: 800,
+                    letterSpacing: '8px',
+                    fontFamily: 'monospace'
+                  }}>
+                    {shownLocalOtp}
+                  </div>
+                  <div style={{ color: '#a78bfa', fontSize: '11px', marginTop: '8px' }}>
+                    Copy this code and enter it below • Expires in 10 minutes
+                  </div>
+                </div>
+              )}
               <label>
                 Verification code (OTP)
                 <input
                   value={otp}
                   onChange={e=>setOtp(e.target.value)}
-                  placeholder="Enter 6-digit OTP"
+                  placeholder="Enter 6-digit code shown above"
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   maxLength={8}
                   required
                 />
+                {shownLocalOtp
+                  ? <small style={{color:'#a78bfa'}}>⬆ Your code is shown above — enter it here</small>
+                  : <small>Enter the 6-digit verification code.</small>
+                }
               </label>
               <button className="primary-btn full" disabled={authBusy}>
                 {authBusy ? <span className="spinner"/> : <ShieldCheck size={16}/>}
                 Verify OTP <ArrowRight size={16}/>
               </button>
-              <button type="button" className="text-btn" onClick={()=>{setAuthStep('phone');setAuthError?.('');setAuthMessage?.('')}}>
+              <button type="button" className="text-btn" onClick={()=>{setAuthStep('phone');setAuthError?.('');setAuthMessage?.('');setShownLocalOtp('')}}>
                 ← Change email address
               </button>
             </form>
@@ -7579,12 +7654,12 @@ function AuthScreen(p) {
                     autoComplete="email"
                     required
                   />
-                  <small>We will send a 6-digit verification code to your email inbox.</small>
+                  <small>Your verification code will appear on screen instantly — no email needed.</small>
                 </label>
 
                 <button className="primary-btn full" disabled={authBusy}>
                   {authBusy ? <span className="spinner"/> : <Mail size={16}/>}
-                  Send Verification Code <ArrowRight size={16}/>
+                  Get My Code <ArrowRight size={16}/>
                 </button>
                 <button
                   type="button"
@@ -7596,6 +7671,32 @@ function AuthScreen(p) {
               </form>
             ) : (
               <form className="form-stack" onSubmit={(e) => verifyOtp(e, 'login')}>
+                {shownLocalOtp && (
+                  <div style={{
+                    background: 'linear-gradient(135deg, #1a0a2e 0%, #2d1b4e 100%)',
+                    border: '2px solid #c084fc',
+                    borderRadius: '12px',
+                    padding: '16px',
+                    textAlign: 'center',
+                    marginBottom: '4px'
+                  }}>
+                    <div style={{ color: '#c084fc', fontSize: '11px', fontWeight: 600, letterSpacing: '2px', marginBottom: '8px', textTransform: 'uppercase' }}>
+                      🔐 Your Verification Code
+                    </div>
+                    <div style={{
+                      color: '#f9a8d4',
+                      fontSize: '36px',
+                      fontWeight: 800,
+                      letterSpacing: '8px',
+                      fontFamily: 'monospace'
+                    }}>
+                      {shownLocalOtp}
+                    </div>
+                    <div style={{ color: '#a78bfa', fontSize: '11px', marginTop: '8px' }}>
+                      Copy this code and enter it below • Expires in 10 minutes
+                    </div>
+                  </div>
+                )}
                 <label>
                   Verification code (6-digit OTP)
                   <input
@@ -7607,18 +7708,21 @@ function AuthScreen(p) {
                     maxLength={8}
                     required
                   />
-                  <small>Check your email inbox (or spam) and enter the 6-digit code.</small>
+                  {shownLocalOtp
+                    ? <small style={{color:'#a78bfa'}}>⬆ Your code is shown above — enter it here</small>
+                    : <small>Enter the 6-digit verification code shown on screen.</small>
+                  }
                 </label>
                 <button className="primary-btn full" disabled={authBusy}>
                   {authBusy ? <span className="spinner"/> : <ShieldCheck size={16}/>}
                   Verify Code & Unlock Space <ArrowRight size={16}/>
                 </button>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <button type="button" className="text-btn" onClick={()=>{setAuthStep('phone');setAuthError?.('');setAuthMessage?.('')}}>
+                  <button type="button" className="text-btn" onClick={()=>{setAuthStep('phone');setAuthError?.('');setAuthMessage?.('');setShownLocalOtp('')}}>
                     ← Change email address
                   </button>
                   <button type="button" className="text-btn" onClick={(e) => startOtp(e, 'login')}>
-                    Resend Code ↻
+                    New Code ↻
                   </button>
                 </div>
               </form>

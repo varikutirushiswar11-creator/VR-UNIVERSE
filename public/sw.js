@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v66 - Unlimited Authenticator App TOTP OTP)
-const CACHE_NAME = 'our-universe-offline-v66'
+// Service Worker for Our Little Universe PWA (v67 - Local OTP + Cloud Password Sync)
+const CACHE_NAME = 'our-universe-offline-v67'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-C7T_mVJY.js',
+  '/assets/index-BBDAJrRG.js',
   '/assets/vendor-react-WMufMUmj.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-BOmjK5MH.js',
-  '/assets/partnerSync-B6KkKbsb.js',
+  '/assets/partnerSync-CKRK5wxi.js',
   '/assets/bundler-Dcnb89KH.js',
   '/assets/index-B934QGD6.css'
 ]
