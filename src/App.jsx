@@ -5115,7 +5115,7 @@ export default function App() {
             <div className="home-hero-text">
               <span className="home-welcome-eyebrow">Our Private Universe</span>
               <h1 className="home-welcome-title">
-                {userName || 'My Love'} & {partnerUser?.name || 'Partner'}
+                VR partners
               </h1>
             </div>
           </div>
