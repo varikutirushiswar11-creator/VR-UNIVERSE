@@ -6610,6 +6610,7 @@ export default function App() {
           memories={albumBaseMemories && albumBaseMemories.length > 0 ? albumBaseMemories : memories}
           onClose={() => setShowSlideshow(false)}
           spaceTitle={space?.name || "Our Little Universe"}
+          getOfflineMedia={getOfflineMedia}
         />
 
         {/* Memory Vault File Input */}

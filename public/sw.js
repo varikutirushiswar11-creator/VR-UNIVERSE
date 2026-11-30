@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v70 - Update Home Title to VR partners)
-const CACHE_NAME = 'our-universe-offline-v70'
+// Service Worker for Our Little Universe PWA (v71 - Fix Play Film URLs, Preloading & Fullscreen Styling)
+const CACHE_NAME = 'our-universe-offline-v71'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,13 +22,13 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-CMLcGMqm.js',
+  '/assets/index-BFEabihg.js',
   '/assets/vendor-react-BwhiW2co.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-DImWuxSe.js',
-  '/assets/partnerSync-Kar4YRpJ.js',
+  '/assets/partnerSync-BRfe4zgs.js',
   '/assets/bundler-UakzycFa.js',
-  '/assets/index-BhfJ-zlx.css'
+  '/assets/index-DumvUc85.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately
