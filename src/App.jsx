@@ -4205,18 +4205,6 @@ export default function App() {
                 >
                   Videos ({videosCount})
                 </button>
-                <button
-                  className={`filter-pill ${mediaTypeFilter === 'offline' ? 'active' : ''}`}
-                  onClick={() => { setMediaTypeFilter('offline'); setFeaturedIndex(0); }}
-                  style={{
-                    borderColor: mediaTypeFilter === 'offline' ? '#4ade80' : undefined,
-                    color: mediaTypeFilter === 'offline' ? '#4ade80' : undefined
-                  }}
-                  title="Show only downloaded media saved on this device"
-                >
-                  <Check size={12} style={{ display: 'inline', marginRight: '4px' }}/>
-                  Offline ({offlineCount})
-                </button>
               </div>
 
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
