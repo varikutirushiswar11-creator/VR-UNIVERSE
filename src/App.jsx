@@ -32,6 +32,8 @@ import {
 import { saveOfflineMedia, getAllOfflineMedia, getPendingSyncMedia, updateSyncStatus, deleteOfflineMedia, updateOfflineMeta, getOfflineMedia } from './offlineStorage'
 import { downloadManager } from './services/downloadManager.js'
 import { DownloadProgressBanner } from './components/DownloadProgressBanner.jsx'
+import { LazyMediaTile } from './components/LazyMediaTile.jsx'
+import { sliceTimelineGroupsByItemLimit } from './services/timelinePagination.js'
 import { LoveNotesView } from './components/LoveNotesView.jsx'
 import { SpecialDatesView } from './components/SpecialDatesView.jsx'
 import { NotificationCenterModal } from './components/NotificationCenterModal.jsx'
@@ -2017,12 +2019,31 @@ export default function App() {
     return map
   }, [currentAlbumMemories])
 
-  // Progressive rendering for timeline: load 15 date groups initially, load more on scroll
-  const [visibleGroupsLimit, setVisibleGroupsLimit] = useState(15)
+  // Progressive lazy-load rendering for timeline: load 5 items initially, auto-load +5 on scroll
+  const INITIAL_VISIBLE_ITEMS = 5
+  const LOAD_BATCH_SIZE = 5
+  const [visibleItemsLimit, setVisibleItemsLimit] = useState(INITIAL_VISIBLE_ITEMS)
+  const timelineSentinelRef = useRef(null)
 
   useEffect(() => {
-    setVisibleGroupsLimit(15)
-  }, [activeAlbumView?.id, mediaTypeFilter])
+    setVisibleItemsLimit(INITIAL_VISIBLE_ITEMS)
+  }, [activeAlbumView?.id, mediaTypeFilter, activeTab])
+
+  // Auto-load next 5 items when user scrolls to the bottom sentinel
+  useEffect(() => {
+    const el = timelineSentinelRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleItemsLimit(prev => prev + LOAD_BATCH_SIZE)
+        }
+      },
+      { rootMargin: '250px 0px', threshold: 0.01 }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [visibleItemsLimit, activeAlbumView?.id, mediaTypeFilter, activeTab])
 
   const currentFeatured = currentAlbumMemories[featuredIndex] || currentAlbumMemories[0] || STARTER_FEATURED
   const activePlayingMedia = currentAlbumMemories[activePlayerIndex] || currentFeatured
@@ -4289,8 +4310,8 @@ export default function App() {
               </div>
             ) : (
               <>
-                {/* Date Groups Timeline with Progressive Rendering */}
-                {timelineGroups.slice(0, visibleGroupsLimit).map(group => (
+                {/* Date Groups Timeline with Finite Batch Lazy Loading (5 at a time) + Viewport Unloading */}
+                {sliceTimelineGroupsByItemLimit(timelineGroups, visibleItemsLimit).visibleGroups.map(group => (
                   <div key={group.dateKey} id={`year-${group.year}`} className="timeline-date-group">
                     <div className="timeline-date-header">
                       <h3>{group.formatted}</h3>
@@ -4335,39 +4356,15 @@ export default function App() {
                               </div>
                             )}
 
-                            {m.media_type === 'video' ? (
-                              <>
-                                <video
-                                  src={m.signedUrl}
-                                  muted
-                                  playsInline
-                                  preload="none"
-                                  className="timeline-tile-media"
-                                  onError={async (e) => {
-                                    const rec = await getOfflineMedia(m.id)
-                                    if (rec?.signedUrl && e.currentTarget.src !== rec.signedUrl) {
-                                      e.currentTarget.src = rec.signedUrl
-                                    }
-                                  }}
-                                />
-                                <div className="timeline-video-badge">
-                                  <Play size={10} fill="#fff" color="#fff"/>
-                                </div>
-                              </>
-                            ) : (
-                              <img
-                                src={m.signedUrl}
-                                alt={m.file_name}
-                                loading="lazy"
-                                decoding="async"
-                                className="timeline-tile-media"
-                                onError={async (e) => {
-                                  const rec = await getOfflineMedia(m.id)
-                                  if (rec?.signedUrl && e.currentTarget.src !== rec.signedUrl) {
-                                    e.currentTarget.src = rec.signedUrl
-                                  }
-                                }}
-                              />
+                            <LazyMediaTile
+                              memory={m}
+                              className="timeline-tile-media"
+                              getOfflineMedia={getOfflineMedia}
+                            />
+                            {m.media_type === 'video' && (
+                              <div className="timeline-video-badge">
+                                <Play size={10} fill="#fff" color="#fff"/>
+                              </div>
                             )}
 
                             {/* Offline Status Badge & Quick Download Toggle */}
@@ -4462,30 +4459,34 @@ export default function App() {
                   </div>
                 ))}
 
-                {/* Progressive Load More button when there are more date groups */}
-                {visibleGroupsLimit < timelineGroups.length && (
-                  <div style={{ textAlign: 'center', padding: '24px 0 16px' }}>
-                    <button
-                      type="button"
-                      className="outline-btn"
-                      onClick={() => setVisibleGroupsLimit(prev => prev + 15)}
-                      style={{
-                        fontSize: '13px',
-                        padding: '10px 22px',
-                        borderRadius: '999px',
-                        background: 'rgba(255, 77, 109, 0.12)',
-                        borderColor: 'rgba(255, 77, 109, 0.35)',
-                        color: '#fff',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '8px'
-                      }}
-                    >
-                      <Sparkles size={14} style={{ color: '#ff4d6d' }}/>
-                      <span>Load more moments ({timelineGroups.length - visibleGroupsLimit} more days)</span>
-                    </button>
-                  </div>
-                )}
+                {/* Auto-loading Infinite Scroll Sentinel + Manual Fallback */}
+                {(() => {
+                  const { totalItems, renderedItems, hasMore } = sliceTimelineGroupsByItemLimit(timelineGroups, visibleItemsLimit)
+                  if (!hasMore) return null
+                  return (
+                    <div ref={timelineSentinelRef} style={{ textAlign: 'center', padding: '24px 0 16px' }}>
+                      <button
+                        type="button"
+                        className="outline-btn"
+                        onClick={() => setVisibleItemsLimit(prev => prev + LOAD_BATCH_SIZE)}
+                        style={{
+                          fontSize: '13px',
+                          padding: '10px 22px',
+                          borderRadius: '999px',
+                          background: 'rgba(255, 77, 109, 0.12)',
+                          borderColor: 'rgba(255, 77, 109, 0.35)',
+                          color: '#fff',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '8px'
+                        }}
+                      >
+                        <Sparkles size={14} style={{ color: '#ff4d6d' }}/>
+                        <span>Scroll or tap to load 5 more ({renderedItems}/{totalItems} shown)</span>
+                      </button>
+                    </div>
+                  )
+                })()}
               </>
             )}
           </div>
@@ -5345,7 +5346,7 @@ export default function App() {
             </div>
 
             <div className="home-recent-rail">
-              {memories.slice(0, 10).map((m, idx) => (
+              {memories.slice(0, 5).map((m, idx) => (
                 <div
                   key={m.id}
                   className="home-recent-card"

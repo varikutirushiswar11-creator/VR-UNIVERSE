@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v68 - Network-First Navigation + Local OTP)
-const CACHE_NAME = 'our-universe-offline-v68'
+// Service Worker for Our Little Universe PWA (v69 - Lazy-Load 5-Item Batching + Viewport Unloading)
+const CACHE_NAME = 'our-universe-offline-v69'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,13 +22,13 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-D5hLMjEM.js',
-  '/assets/vendor-react-WMufMUmj.js',
+  '/assets/index-C0edn3r5.js',
+  '/assets/vendor-react-BwhiW2co.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
-  '/assets/vendor-icons-BOmjK5MH.js',
-  '/assets/partnerSync-DlyuMm5V.js',
-  '/assets/bundler-Dcnb89KH.js',
-  '/assets/index-B934QGD6.css'
+  '/assets/vendor-icons-DImWuxSe.js',
+  '/assets/partnerSync-Cmt7lP0C.js',
+  '/assets/bundler-UakzycFa.js',
+  '/assets/index-BhfJ-zlx.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately
