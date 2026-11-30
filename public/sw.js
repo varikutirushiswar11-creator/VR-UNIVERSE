@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v71 - Fix Play Film URLs, Preloading & Fullscreen Styling)
-const CACHE_NAME = 'our-universe-offline-v71'
+// Service Worker for Our Little Universe PWA (v72 - Move Selection Options Bar to Top)
+const CACHE_NAME = 'our-universe-offline-v72'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,13 +22,13 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-BFEabihg.js',
+  '/assets/index-IWHPhZfB.js',
   '/assets/vendor-react-BwhiW2co.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-DImWuxSe.js',
-  '/assets/partnerSync-BRfe4zgs.js',
+  '/assets/partnerSync-DlZ8L7g9.js',
   '/assets/bundler-UakzycFa.js',
-  '/assets/index-DumvUc85.css'
+  '/assets/index-U7ZVEsrg.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately

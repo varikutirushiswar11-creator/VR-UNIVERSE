@@ -1699,22 +1699,30 @@
 
 .floating-select-bar {
   position: fixed;
-  bottom: 24px;
+  top: calc(env(safe-area-inset-top, 0px) + 74px);
+  bottom: auto;
   left: 50%;
   transform: translateX(-50%);
-  width: min(520px, calc(100vw - 28px));
-  background: rgba(25, 20, 34, 0.95);
+  width: min(620px, calc(100vw - 24px));
+  background: rgba(25, 20, 34, 0.96);
   backdrop-filter: blur(24px);
-  border: 1px solid rgba(255, 77, 109, 0.35);
-  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.85), 0 0 25px rgba(255, 77, 109, 0.2);
-  border-radius: 20px;
-  padding: 12px 18px;
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 77, 109, 0.45);
+  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.85), 0 0 25px rgba(255, 77, 109, 0.22);
+  border-radius: 18px;
+  padding: 10px 16px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  z-index: 999;
-  animation: slideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  gap: 10px;
+  z-index: 1050;
+  animation: slideDownBar 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes slideDownBar {
+  from { opacity: 0; transform: translate(-50%, -12px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
 }
 
 .select-bar-info {
