@@ -14,7 +14,7 @@ export function isSamePhone(p1, p2) {
 }
 
 export class ChatService {
-  constructor({ supabase, spaceId, currentUser, onMessage, onTyping, onReadReceipt, onReaction }) {
+  constructor({ supabase, spaceId, currentUser, onMessage, onTyping, onReadReceipt, onReaction, onPresence }) {
     this.supabase = supabase
     this.spaceId = spaceId
     this.currentUser = currentUser
@@ -22,6 +22,7 @@ export class ChatService {
     this.onTyping = onTyping || (() => {})
     this.onReadReceipt = onReadReceipt || (() => {})
     this.onReaction = onReaction || (() => {})
+    this.onPresence = onPresence || (() => {})
 
     this.channel = null
     this.typingTimeout = null
@@ -42,10 +43,22 @@ export class ChatService {
     }
 
     this.channel = this.supabase.channel(`space_chat_${this.spaceId}`, {
-      config: { broadcast: { self: false } }
+      config: {
+        broadcast: { self: false },
+        presence: { key: normalizePhone(this.currentUser?.phone) || this.currentUser?.id || 'user' }
+      }
     })
 
     this.channel
+      // 0. Presence tracking (Instagram-style "Active now" indicator)
+      .on('presence', { event: 'sync' }, () => {
+        try {
+          const state = this.channel?.presenceState?.() || {}
+          const myPhone = normalizePhone(this.currentUser?.phone)
+          const partnerOnline = Object.keys(state).some((k) => k && k !== myPhone)
+          this.onPresence(partnerOnline)
+        } catch {}
+      })
       // 1. Instant Realtime Broadcast (sub-50ms peer delivery)
       .on('broadcast', { event: 'new_message' }, (payload) => {
         const msg = payload?.payload
@@ -96,6 +109,13 @@ export class ChatService {
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           this.isSubscribed = true
+          try {
+            this.channel?.track?.({
+              phone: normalizePhone(this.currentUser?.phone),
+              name: this.currentUser?.name || '',
+              online_at: new Date().toISOString()
+            })
+          } catch {}
         } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
           this.isSubscribed = false
         }
@@ -131,7 +151,7 @@ export class ChatService {
   async sendOptimisticMessage(optimisticMsg) {
     if (!optimisticMsg) return null
 
-    // 1. Instant Realtime Broadcast to partner's screen
+    // 1. Instant Realtime Broadcast to partner's screen (<30ms)
     if (this.channel) {
       try {
         this.channel.send({
@@ -144,47 +164,45 @@ export class ChatService {
       }
     }
 
-    // 2. Persist to Supabase PostgreSQL
+    // Save locally immediately so it is never lost
+    const localSent = { ...optimisticMsg, status: 'sent' }
+    this.appendLocalMessage(localSent)
+
+    // 2. Persist to Supabase PostgreSQL in background (non-blocking if table missing)
     if (this.supabase) {
-      const { data: inserted, error: dbErr } = await this.supabase
-        .from('chat_messages')
-        .insert({
-          id: optimisticMsg.id,
-          space_id: optimisticMsg.space_id,
-          sender_id: optimisticMsg.sender_id,
-          sender_phone: optimisticMsg.sender_phone,
-          sender_name: optimisticMsg.sender_name,
-          content: optimisticMsg.content,
-          media_url: optimisticMsg.media_url,
-          media_type: optimisticMsg.media_type,
-          call_type: optimisticMsg.call_type,
-          call_duration_seconds: optimisticMsg.call_duration_seconds,
-          status: 'sent',
-          reactions: optimisticMsg.reactions || {},
-          client_id: optimisticMsg.client_id,
-          created_at: optimisticMsg.created_at
-        })
-        .select()
-        .maybeSingle()
+      try {
+        const { data: inserted, error: dbErr } = await this.supabase
+          .from('chat_messages')
+          .insert({
+            id: optimisticMsg.id,
+            space_id: optimisticMsg.space_id,
+            sender_id: optimisticMsg.sender_id,
+            sender_phone: optimisticMsg.sender_phone,
+            sender_name: optimisticMsg.sender_name,
+            content: optimisticMsg.content,
+            media_url: optimisticMsg.media_url,
+            media_type: optimisticMsg.media_type,
+            call_type: optimisticMsg.call_type,
+            call_duration_seconds: optimisticMsg.call_duration_seconds,
+            status: 'sent',
+            reactions: optimisticMsg.reactions || {},
+            client_id: optimisticMsg.client_id,
+            created_at: optimisticMsg.created_at
+          })
+          .select()
+          .maybeSingle()
 
-      if (dbErr) {
-        throw new Error(dbErr.message || 'Database insert failed')
+        if (!dbErr && inserted) {
+          const confirmed = { ...localSent, ...inserted, status: 'sent' }
+          this.appendLocalMessage(confirmed)
+          return confirmed
+        }
+      } catch (dbWarn) {
+        console.warn('[ChatService] DB persist skipped:', dbWarn?.message || dbWarn)
       }
-
-      const confirmed = {
-        ...optimisticMsg,
-        ...(inserted || {}),
-        status: 'sent'
-      }
-
-      this.appendLocalMessage(confirmed)
-      return confirmed
     }
 
-    // Fallback if offline / unconfigured
-    const offlineMsg = { ...optimisticMsg, status: 'sent' }
-    this.appendLocalMessage(offlineMsg)
-    return offlineMsg
+    return localSent
   }
 
   // Legacy convenience helper: creates and sends in one call

@@ -624,6 +624,13 @@ export default function App() {
   const [uploadBusy, setUploadBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const [isPartnerOnline, setIsPartnerOnline] = useState(false)
+  const [incomingChatToast, setIncomingChatToast] = useState(null)
+  const [notifPermission, setNotifPermission] = useState(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
+  )
+  const activeChatOpenRef = useRef(false)
+  const toastTimerRef = useRef(null)
   const [theme, setTheme] = useState(() => {
     try {
       return localStorage.getItem('universe_theme') || space?.theme_key || 'rose'
@@ -758,11 +765,53 @@ export default function App() {
     })
 
     // 2. Initialize ChatService
+    const playMessageChime = () => {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext
+        if (!AudioCtx) return
+        const ctx = new AudioCtx()
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.type = 'sine'
+        osc.frequency.setValueAtTime(660, ctx.currentTime)
+        osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.09)
+        gain.gain.setValueAtTime(0.08, ctx.currentTime)
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22)
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+        osc.start()
+        osc.stop(ctx.currentTime + 0.22)
+      } catch {}
+    }
+
+    const triggerMobileNotification = async (sender, preview) => {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+      try {
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.ready
+          if (reg?.showNotification) {
+            await reg.showNotification(`${sender} 💬`, {
+              body: preview,
+              icon: '/pwa-192.png?v=2',
+              badge: '/pwa-192.png?v=2',
+              tag: `chat-${spaceId}`,
+              renotify: true,
+              vibrate: [60, 40, 60]
+            })
+            return
+          }
+        }
+        new Notification(`${sender} 💬`, { body: preview, icon: '/pwa-192.png?v=2', tag: `chat-${spaceId}` })
+      } catch {}
+    }
+
     chatServiceRef.current = new ChatService({
       supabase,
       spaceId,
       currentUser: currentUserObj,
+      onPresence: (online) => setIsPartnerOnline(online),
       onMessage: (newMsg) => {
+        let isTrulyNew = false
         setChatMessages(prev => {
           const existingIdx = prev.findIndex(m =>
             (newMsg.client_id && m.client_id === newMsg.client_id) ||
@@ -775,6 +824,7 @@ export default function App() {
             return copy
           }
 
+          isTrulyNew = true
           const updated = [...prev, newMsg].sort(
             (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0)
           )
@@ -782,11 +832,21 @@ export default function App() {
           return updated
         })
 
-        if (activeTab !== 'chat' && (activeTab !== 'together' || togetherSubTab !== 'chat')) {
-          setUnreadChatCount(prev => prev + 1)
+        const isFromPartner = newMsg.sender_phone && !isPhoneMatch(newMsg.sender_phone, currentUserObj.phone)
+        if (isFromPartner && isTrulyNew) {
+          playMessageChime()
+          try { navigator.vibrate?.([40, 30, 40]) } catch {}
+
           const sender = newMsg.sender_name || 'Your partner'
-          const preview = newMsg.media_type === 'image' ? 'Sent a photo 📷' : (newMsg.content?.slice(0, 45) || 'New message')
-          setNotice(`💬 ${sender}: ${preview}`)
+          const preview = newMsg.media_type === 'image' ? 'Sent a photo 📷' : (newMsg.content?.slice(0, 60) || 'New message')
+
+          if (!activeChatOpenRef.current || document.hidden) {
+            setUnreadChatCount(prev => prev + 1)
+            setIncomingChatToast({ id: newMsg.id || Date.now(), sender, preview })
+            if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+            toastTimerRef.current = setTimeout(() => setIncomingChatToast(null), 5000)
+            triggerMobileNotification(sender, preview)
+          }
         }
       },
       onTyping: (isTyping) => {
@@ -820,11 +880,26 @@ export default function App() {
   // Mark messages as read when activeTab is 'chat' or 'together' with chat subtab
   useEffect(() => {
     const isChatActive = activeTab === 'chat' || (activeTab === 'together' && togetherSubTab === 'chat')
+    activeChatOpenRef.current = isChatActive
+    if (isChatActive) {
+      setIncomingChatToast(null)
+    }
     if (isChatActive && chatServiceRef.current && chatMessages.length > 0) {
       chatServiceRef.current.markAsRead(chatMessages)
       setUnreadChatCount(0)
     }
   }, [activeTab, togetherSubTab, chatMessages.length])
+
+  async function enableChatNotifications() {
+    if (typeof Notification === 'undefined') return
+    try {
+      const perm = await Notification.requestPermission()
+      setNotifPermission(perm)
+      if (perm === 'granted') {
+        setNotice('Mobile message alerts enabled! You will be notified instantly. ♡')
+      }
+    } catch {}
+  }
 
   // Android Viewport Keyboard Detection: Hide floating nav when keyboard opens
   useEffect(() => {
@@ -4839,6 +4914,56 @@ export default function App() {
             </p>
           </div>
         )}
+        {/* Instant Instagram-style Incoming Message Toast */}
+        {incomingChatToast && (
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              setIncomingChatToast(null)
+              setActiveTab('together')
+              setTogetherSubTab('chat')
+              setActiveAlbumView(null)
+            }}
+            style={{
+              position: 'fixed',
+              top: 'calc(env(safe-area-inset-top, 0px) + 14px)',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              width: 'min(420px, calc(100vw - 24px))',
+              background: 'rgba(28, 18, 42, 0.96)',
+              backdropFilter: 'blur(20px)',
+              border: '1px solid rgba(255, 77, 109, 0.55)',
+              boxShadow: '0 14px 40px rgba(0,0,0,0.8), 0 0 22px rgba(255,77,109,0.28)',
+              borderRadius: '18px',
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              zIndex: 1300,
+              cursor: 'pointer'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+              <div style={{
+                width: '36px', height: '36px', borderRadius: '50%',
+                background: 'linear-gradient(135deg, #ff4d6d, #c4a4ff)',
+                display: 'grid', placeItems: 'center', flexShrink: 0, color: '#fff'
+              }}>
+                <MessageSquare size={16} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: '#fff' }}>{incomingChatToast.sender}</div>
+                <div style={{ fontSize: '12px', color: 'rgba(255,255,255,0.8)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {incomingChatToast.preview}
+                </div>
+              </div>
+            </div>
+            <span style={{ fontSize: '11px', fontWeight: 700, color: '#ff8ba8', flexShrink: 0 }}>Reply →</span>
+          </div>
+        )}
+
         {/* Notice alert */}
         {(notice || error) && (
           <div className={`notice ${error?'error':''}`}>
@@ -4954,6 +5079,9 @@ export default function App() {
             onStartVideoCall={handleStartVideoCall}
             onToggleReaction={handleToggleChatReaction}
             isPartnerTyping={isPartnerTyping}
+            isPartnerOnline={isPartnerOnline}
+            notificationPermission={notifPermission}
+            onEnableNotifications={enableChatNotifications}
             onTyping={handleSendTyping}
             onLoadEarlier={handleLoadEarlierMessages}
             hasMoreEarlier={hasMoreEarlier}

@@ -2,8 +2,9 @@ import React, { useState, useEffect, useRef } from 'react'
 import {
   Send, Image as ImageIcon, Phone, Video, Heart, Check,
   Clock, Sparkles, Smile, X, PhoneCall, PhoneIncoming, PhoneMissed,
-  ArrowDown, Loader2, AlertCircle
+  ArrowDown, Loader2, AlertCircle, Bell
 } from 'lucide-react'
+import { isSamePhone } from '../services/chat.js'
 
 const QUICK_EMOJIS = ['❤️', '🥰', '✨', '💋', '🌹', '🥺', '🔥', '💕']
 
@@ -19,6 +20,9 @@ export function ChatView({
   onStartVideoCall,
   onToggleReaction,
   isPartnerTyping = false,
+  isPartnerOnline = false,
+  onEnableNotifications,
+  notificationPermission = 'default',
   onTyping,
   onLoadEarlier,
   hasMoreEarlier = false
@@ -112,7 +116,14 @@ export function ChatView({
             <div className="chat-avatar-circle">
               {partnerName.slice(0, 2).toUpperCase()}
             </div>
-            <span className="chat-online-dot" title="Online in our universe" />
+            <span
+              className="chat-online-dot"
+              style={{
+                background: isPartnerOnline ? '#22c55e' : '#6b7280',
+                boxShadow: isPartnerOnline ? '0 0 8px rgba(34,197,94,0.85)' : 'none'
+              }}
+              title={isPartnerOnline ? 'Active now' : 'Offline'}
+            />
           </div>
 
           <div className="chat-user-info">
@@ -120,6 +131,8 @@ export function ChatView({
             <span className="chat-user-status">
               {isPartnerTyping ? (
                 <span className="typing-status">typing... ♡</span>
+              ) : isPartnerOnline ? (
+                <span style={{ color: '#4ade80', fontWeight: 600 }}>Active now</span>
               ) : (
                 partnerPhone || 'Our Private Space'
               )}
@@ -127,8 +140,19 @@ export function ChatView({
           </div>
         </div>
 
-        {/* Call Buttons in Top Header */}
+        {/* Call & Notification Buttons in Top Header */}
         <div className="chat-header-actions">
+          {notificationPermission === 'default' && onEnableNotifications && (
+            <button
+              className="chat-call-btn"
+              onClick={onEnableNotifications}
+              title="Enable instant mobile message alerts"
+              type="button"
+              style={{ width: 'auto', padding: '0 10px', gap: '5px', fontSize: '11px', borderRadius: '999px' }}
+            >
+              <Bell size={14} /> <span>Alerts</span>
+            </button>
+          )}
           <button
             className="chat-call-btn voice"
             onClick={onStartVoiceCall}
@@ -177,7 +201,7 @@ export function ChatView({
           </div>
         ) : (
           messages.map((msg, index) => {
-            const isMe = msg.sender_phone === currentUser?.phone
+            const isMe = isSamePhone(msg.sender_phone, currentUser?.phone) || msg.sender_phone === currentUser?.phone
             const prevMsg = messages[index - 1]
             const showDateHeader =
               !prevMsg ||
@@ -221,9 +245,13 @@ export function ChatView({
                     </div>
                   </div>
                 ) : (
-                  /* Standard Chat Bubble */
+                  /* Standard Chat Bubble (double-tap to ❤️ like Instagram DM) */
                   <div className={`chat-bubble-row ${isMe ? 'me' : 'partner'}`}>
-                    <div className={`chat-bubble ${isMe ? 'bubble-me' : 'bubble-partner'}`}>
+                    <div
+                      className={`chat-bubble ${isMe ? 'bubble-me' : 'bubble-partner'}`}
+                      onDoubleClick={() => onToggleReaction && onToggleReaction(msg, '❤️')}
+                      title="Double-tap to heart"
+                    >
                       {/* Photo Attachment */}
                       {isImage && (
                         <div

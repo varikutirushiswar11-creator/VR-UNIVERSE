@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v74 - Remove Bottom Upload Banner)
-const CACHE_NAME = 'our-universe-offline-v74'
+// Service Worker for Our Little Universe PWA (v75 - Instant Instagram-style Chat + Mobile Notifications)
+const CACHE_NAME = 'our-universe-offline-v75'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-PgeolQMW.js',
+  '/assets/index-BEf_YaiJ.js',
   '/assets/vendor-react-BL_ssQL1.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-DosG6l4B.js',
-  '/assets/partnerSync-DHJyLqJa.js',
+  '/assets/partnerSync-B8JTekOe.js',
   '/assets/bundler-yv0TojvJ.js',
   '/assets/index-U7ZVEsrg.css'
 ]
@@ -175,6 +175,19 @@ self.addEventListener('fetch', (event) => {
           return networkResponse
         })
         .catch(() => caches.match('/index.html'))
+    })
+  )
+})
+
+// Focus or open the app when a mobile chat notification is tapped
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) return client.focus()
+      }
+      if (clients.openWindow) return clients.openWindow('/')
     })
   )
 })
