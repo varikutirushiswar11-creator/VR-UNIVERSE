@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v67 - Local OTP + Cloud Password Sync)
-const CACHE_NAME = 'our-universe-offline-v67'
+// Service Worker for Our Little Universe PWA (v68 - Network-First Navigation + Local OTP)
+const CACHE_NAME = 'our-universe-offline-v68'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-BBDAJrRG.js',
+  '/assets/index-D5hLMjEM.js',
   '/assets/vendor-react-WMufMUmj.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-BOmjK5MH.js',
-  '/assets/partnerSync-CKRK5wxi.js',
+  '/assets/partnerSync-DlyuMm5V.js',
   '/assets/bundler-Dcnb89KH.js',
   '/assets/index-B934QGD6.css'
 ]
@@ -79,27 +79,18 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // 2. Navigation requests (App Shell): Network-first on localhost/dev, Stale-While-Revalidate in production
+  // 2. Navigation requests (App Shell): Always Network-first with offline cache fallback so updates appear immediately
   if (event.request.mode === 'navigate') {
-    if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
-      event.respondWith(
-        fetch(event.request).catch(() => caches.match('/index.html'))
-      )
-      return
-    }
     event.respondWith(
-      caches.match('/index.html').then((cached) => {
-        const networkFetch = fetch(event.request)
-          .then((networkResponse) => {
-            if (networkResponse && networkResponse.status === 200) {
-              const clone = networkResponse.clone()
-              caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone))
-            }
-            return networkResponse
-          })
-          .catch(() => null)
-        return cached || networkFetch
-      })
+      fetch(event.request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const clone = networkResponse.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone))
+          }
+          return networkResponse
+        })
+        .catch(() => caches.match('/index.html'))
     )
     return
   }

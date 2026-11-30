@@ -13,10 +13,7 @@ import {
   isValidEmail,
   resolveAccountKey,
   findUserByIdentifier,
-  syncSupabasePhoneMetadata,
-  friendlyEmailOtpError,
-  dispatchSupabaseEmailOtp,
-  verifySupabaseEmailOtp
+  syncSupabasePhoneMetadata
 } from './services/emailOtp.js'
 import {
   generateTotpSecret,
@@ -2858,9 +2855,9 @@ export default function App() {
     setEmail(rawEmail)
     setAuthBusy(true)
     try {
-      await dispatchEmailOtp(rawEmail, 'otp')
+      dispatchEmailOtp(rawEmail, 'otp')
     } catch (err) {
-      setAuthError(friendlyEmailOtpError(err))
+      setAuthError(err?.message || 'Unable to generate verification code.')
     } finally {
       setAuthBusy(false)
     }
