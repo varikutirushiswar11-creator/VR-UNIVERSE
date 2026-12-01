@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v86 - HD Call Audio/Video + Dual-Face Split View)
-const CACHE_NAME = 'our-universe-offline-v86'
+// Service Worker for Our Little Universe PWA (v87 - Native PWA Notification Bar & Web Push)
+const CACHE_NAME = 'our-universe-offline-v87'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-B-dTqO3g.js',
+  '/assets/index-DASsdWUB.js',
   '/assets/vendor-react-Cgf5Gbw6.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-D8g0BQx3.js',
-  '/assets/partnerSync-yQgyQlWx.js',
+  '/assets/partnerSync-LatQCnGZ.js',
   '/assets/bundler-nfQ_18QE.js',
   '/assets/index-EFhAP_UK.css'
 ]
@@ -179,18 +179,53 @@ self.addEventListener('fetch', (event) => {
   )
 })
 
+// Native Web Push event listener (displays push notifications in device notification bar)
+self.addEventListener('push', (event) => {
+  let payload = {}
+  try {
+    payload = event.data ? event.data.json() : {}
+  } catch {
+    payload = { title: 'Our Little Universe ♡', body: event.data?.text?.() || 'You have a new message' }
+  }
+
+  const title = payload.title || 'Our Little Universe ♡'
+  const options = {
+    body: payload.body || 'New message waiting for you',
+    icon: '/pwa-192.png?v=2',
+    badge: '/pwa-192.png?v=2',
+    tag: payload.tag || 'our-universe-push',
+    renotify: true,
+    vibrate: payload.vibrate || [80, 40, 80],
+    actions: payload.actions || [{ action: 'open_chat', title: 'Open Chat' }],
+    data: { url: payload.url || '/?tab=chat' }
+  }
+
+  event.waitUntil(self.registration.showNotification(title, options))
+})
+
+// Allow app to request native notification bar display directly through Service Worker
+self.addEventListener('message', (event) => {
+  if (event?.data?.type === 'SHOW_PWA_NOTIFICATION' && event.data.payload) {
+    const { title, options } = event.data.payload
+    event.waitUntil(
+      self.registration.showNotification(title || 'Our Little Universe ♡', options || {})
+    )
+  }
+})
+
 // Focus or open straight to Chat when a mobile chat notification is tapped
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
+  const targetUrl = event.notification?.data?.url || '/?tab=chat'
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
-          client.postMessage({ type: 'OPEN_CHAT' })
+          client.postMessage({ type: 'OPEN_CHAT', action: event.action || 'open' })
           return client.focus()
         }
       }
-      if (clients.openWindow) return clients.openWindow('/?tab=chat')
+      if (clients.openWindow) return clients.openWindow(targetUrl)
     })
   )
 })

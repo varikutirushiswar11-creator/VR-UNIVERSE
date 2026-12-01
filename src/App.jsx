@@ -45,6 +45,12 @@ import { CallManager } from './services/webrtc.js'
 import { ChatService } from './services/chat.js'
 import { getOnThisDayMemories, calculateDaysTogether, getAnniversaryCountdown } from './services/coupleFeatures.js'
 import { sanitizeInput, validateMediaFile } from './services/security.js'
+import {
+  getNotificationPermissionStatus,
+  requestPwaNotificationPermission,
+  showNativePwaNotification,
+  setPwaAppBadge
+} from './services/pwaNotifications.js'
 
 function normalizePhone(p) {
   if (!p) return ''
@@ -634,9 +640,7 @@ export default function App() {
   const [error, setError] = useState('')
   const [isPartnerOnline, setIsPartnerOnline] = useState(false)
   const [incomingChatToast, setIncomingChatToast] = useState(null)
-  const [notifPermission, setNotifPermission] = useState(() =>
-    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
-  )
+  const [notifPermission, setNotifPermission] = useState(() => getNotificationPermissionStatus())
   const activeChatOpenRef = useRef(false)
   const toastTimerRef = useRef(null)
   const [theme, setTheme] = useState(() => {
@@ -773,6 +777,18 @@ export default function App() {
       currentUser: currentUserObj,
       onStateChange: (updatedCallState) => {
         setCallState(updatedCallState)
+        if (updatedCallState?.callState === 'incoming' && (document.hidden || !activeChatOpenRef.current)) {
+          const callerName = updatedCallState.partner?.name || 'Your partner'
+          const kind = updatedCallState.callType === 'video' ? 'Video' : 'Voice'
+          showNativePwaNotification({
+            title: `Incoming ${kind} Call 📞`,
+            body: `${callerName} is calling you in Our Little Universe`,
+            tag: `call-${spaceId}`,
+            requireInteraction: true,
+            vibrate: [200, 100, 200, 100, 200],
+            actions: [{ action: 'open_chat', title: 'Open Call' }]
+          })
+        }
       },
       onRemoteStream: (stream) => {
         setCallState(prev => ({ ...prev, remoteStream: stream }))
@@ -816,24 +832,14 @@ export default function App() {
     }
 
     const triggerMobileNotification = async (sender, preview) => {
-      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
-      try {
-        if ('serviceWorker' in navigator) {
-          const reg = await navigator.serviceWorker.ready
-          if (reg?.showNotification) {
-            await reg.showNotification(`${sender} 💬`, {
-              body: preview,
-              icon: '/pwa-192.png?v=2',
-              badge: '/pwa-192.png?v=2',
-              tag: `chat-${spaceId}`,
-              renotify: true,
-              vibrate: [60, 40, 60]
-            })
-            return
-          }
-        }
-        new Notification(`${sender} 💬`, { body: preview, icon: '/pwa-192.png?v=2', tag: `chat-${spaceId}` })
-      } catch {}
+      await showNativePwaNotification({
+        title: `${sender} 💬`,
+        body: preview,
+        tag: `chat-${spaceId}`,
+        vibrate: [80, 40, 80],
+        actions: [{ action: 'open_chat', title: 'Reply' }],
+        data: { url: '/?tab=chat' }
+      })
     }
 
     chatServiceRef.current = new ChatService({
@@ -1007,20 +1013,33 @@ export default function App() {
     activeChatOpenRef.current = isChatActive
     if (isChatActive) {
       setIncomingChatToast(null)
+      setPwaAppBadge(0)
     }
     if (isChatActive && chatServiceRef.current && chatMessages.length > 0) {
       chatServiceRef.current.markAsRead(chatMessages)
       setUnreadChatCount(0)
+      setPwaAppBadge(0)
     }
   }, [activeTab, togetherSubTab, chatMessages.length])
 
+  // Sync PWA app icon badge with unread chat count
+  useEffect(() => {
+    setPwaAppBadge(unreadChatCount)
+  }, [unreadChatCount])
+
   async function enableChatNotifications() {
-    if (typeof Notification === 'undefined') return
     try {
-      const perm = await Notification.requestPermission()
+      const perm = await requestPwaNotificationPermission()
       setNotifPermission(perm)
       if (perm === 'granted') {
-        setNotice('Mobile message alerts enabled! You will be notified instantly. ♡')
+        await showNativePwaNotification({
+          title: 'Our Little Universe ♡',
+          body: 'Mobile notification bar alerts are now active! New messages & calls will appear here.',
+          tag: 'pwa-enabled'
+        })
+        setNotice('Mobile notification bar alerts enabled! Check your notification bar. ♡')
+      } else if (perm === 'denied') {
+        setError('Notifications are blocked in your browser settings. Allow notifications for this site to see alerts in your phone bar.')
       }
     } catch {}
   }
@@ -6104,6 +6123,50 @@ export default function App() {
             >
               <Bell size={15}/> Notification Center
             </button>
+          </div>
+        </div>
+
+        {/* PWA Native Mobile Notification Bar Card */}
+        <div className="account-card" style={{ borderColor: 'rgba(255, 139, 168, 0.35)', background: 'rgba(255, 77, 109, 0.07)' }}>
+          <div className="account-card-header">
+            <h3 className="account-card-title">
+              <Bell size={16} style={{ color: '#ff8ba8' }}/> Mobile Notification Bar (PWA)
+            </h3>
+            <span style={{
+              fontSize: '11px',
+              padding: '3px 9px',
+              borderRadius: '999px',
+              background: notifPermission === 'granted' ? 'rgba(80,200,120,0.2)' : 'rgba(255,255,255,0.08)',
+              color: notifPermission === 'granted' ? '#9df5bd' : 'rgba(255,255,255,0.75)'
+            }}>
+              {notifPermission === 'granted' ? '✓ Active' : notifPermission === 'denied' ? 'Blocked' : 'Off'}
+            </span>
+          </div>
+          <p style={{ fontSize: '13px', color: 'var(--muted)', margin: '0 0 12px', lineHeight: 1.5 }}>
+            Show incoming messages and voice/video calls directly in your phone’s notification bar and lock screen.
+          </p>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {notifPermission !== 'granted' ? (
+              <button
+                type="button"
+                className="primary-btn compact"
+                onClick={enableChatNotifications}
+              >
+                <Bell size={14}/> Enable Notification Bar Alerts
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="outline-btn compact"
+                onClick={() => showNativePwaNotification({
+                  title: 'Our Little Universe ♡',
+                  body: 'Test notification — messages & calls will appear right here!',
+                  tag: 'pwa-test'
+                })}
+              >
+                <Bell size={14}/> Send Test Notification
+              </button>
+            )}
           </div>
         </div>
 
