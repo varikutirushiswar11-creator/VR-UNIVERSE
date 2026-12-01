@@ -852,6 +852,16 @@ export default function App() {
       onTyping: (isTyping) => {
         setIsPartnerTyping(isTyping)
       },
+      onDeliveryReceipt: (messageIds) => {
+        const idSet = new Set(messageIds)
+        setChatMessages(prev =>
+          prev.map(m =>
+            idSet.has(m.id) && m.status !== 'read'
+              ? { ...m, status: 'delivered' }
+              : m
+          )
+        )
+      },
       onReadReceipt: (messageIds) => {
         const idSet = new Set(messageIds)
         setChatMessages(prev =>
@@ -868,6 +878,12 @@ export default function App() {
     chatServiceRef.current.fetchMessages(40).then(msgs => {
       if (msgs && msgs.length > 0) {
         setChatMessages(msgs)
+        const undeliveredPartnerIds = msgs
+          .filter(m => m.sender_phone && !isPhoneMatch(m.sender_phone, currentUserObj.phone) && m.status === 'sent')
+          .map(m => m.id)
+        if (undeliveredPartnerIds.length > 0) {
+          chatServiceRef.current?.acknowledgeDelivered(undeliveredPartnerIds)
+        }
       }
     })
 

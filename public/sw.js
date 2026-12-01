@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v75 - Instant Instagram-style Chat + Mobile Notifications)
-const CACHE_NAME = 'our-universe-offline-v75'
+// Service Worker for Our Little Universe PWA (v76 - Classic WhatsApp Single, Double Grey, & Double Blue Ticks)
+const CACHE_NAME = 'our-universe-offline-v76'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,13 +22,13 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-BEf_YaiJ.js',
+  '/assets/index-DTDEruuH.js',
   '/assets/vendor-react-BL_ssQL1.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-DosG6l4B.js',
-  '/assets/partnerSync-B8JTekOe.js',
+  '/assets/partnerSync-Ch_9nG0C.js',
   '/assets/bundler-yv0TojvJ.js',
-  '/assets/index-U7ZVEsrg.css'
+  '/assets/index-xlM83Cis.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately

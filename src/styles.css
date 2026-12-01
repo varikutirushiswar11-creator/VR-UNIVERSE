@@ -3295,8 +3295,27 @@
   font-size: 9.5px;
 }
 
+.chat-status-icon {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+
+.tick-single {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.tick-double-delivered {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.tick-double-read {
+  color: #53bdeb;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.45));
+}
+
 .read-checks {
-  color: #ffd1dc;
+  color: #53bdeb;
   font-weight: 700;
   letter-spacing: -1px;
 }

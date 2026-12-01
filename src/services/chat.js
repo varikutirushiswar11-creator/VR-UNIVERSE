@@ -14,12 +14,13 @@ export function isSamePhone(p1, p2) {
 }
 
 export class ChatService {
-  constructor({ supabase, spaceId, currentUser, onMessage, onTyping, onReadReceipt, onReaction, onPresence }) {
+  constructor({ supabase, spaceId, currentUser, onMessage, onTyping, onDeliveryReceipt, onReadReceipt, onReaction, onPresence }) {
     this.supabase = supabase
     this.spaceId = spaceId
     this.currentUser = currentUser
     this.onMessage = onMessage || (() => {})
     this.onTyping = onTyping || (() => {})
+    this.onDeliveryReceipt = onDeliveryReceipt || (() => {})
     this.onReadReceipt = onReadReceipt || (() => {})
     this.onReaction = onReaction || (() => {})
     this.onPresence = onPresence || (() => {})
@@ -63,13 +64,22 @@ export class ChatService {
       .on('broadcast', { event: 'new_message' }, (payload) => {
         const msg = payload?.payload
         if (msg && !isSamePhone(msg.sender_phone, this.currentUser?.phone)) {
-          this.onMessage({ ...msg, status: 'sent' })
+          this.onMessage({ ...msg, status: 'delivered' })
+          if (msg.id) {
+            this.acknowledgeDelivered([msg.id])
+          }
         }
       })
       .on('broadcast', { event: 'typing' }, (payload) => {
         const data = payload?.payload
         if (data && !isSamePhone(data.sender_phone, this.currentUser?.phone)) {
           this.onTyping(Boolean(data.isTyping))
+        }
+      })
+      .on('broadcast', { event: 'message_delivered' }, (payload) => {
+        const data = payload?.payload
+        if (data && !isSamePhone(data.receiver_phone, this.currentUser?.phone)) {
+          this.onDeliveryReceipt(data.message_ids || [])
         }
       })
       .on('broadcast', { event: 'message_read' }, (payload) => {
@@ -102,6 +112,8 @@ export class ChatService {
             }
             if (payload.new.status === 'read') {
               this.onReadReceipt([payload.new.id])
+            } else if (payload.new.status === 'delivered') {
+              this.onDeliveryReceipt([payload.new.id])
             }
           }
         }
@@ -249,7 +261,39 @@ export class ChatService {
     return this.getLocalCachedMessages(limit)
   }
 
-  // Mark all unread messages from partner as read
+  // Acknowledge delivery when partner's logged-in device receives messages (double grey tick ✓✓)
+  async acknowledgeDelivered(messagesOrIds) {
+    if (!Array.isArray(messagesOrIds) || messagesOrIds.length === 0 || !this.spaceId) return
+    const ids = messagesOrIds
+      .map((item) => (typeof item === 'string' ? item : item?.id))
+      .filter(Boolean)
+    if (ids.length === 0) return
+
+    if (this.channel) {
+      try {
+        this.channel.send({
+          type: 'broadcast',
+          event: 'message_delivered',
+          payload: {
+            receiver_phone: this.currentUser?.phone,
+            message_ids: ids
+          }
+        })
+      } catch {}
+    }
+
+    if (this.supabase) {
+      try {
+        await this.supabase
+          .from('chat_messages')
+          .update({ status: 'delivered' })
+          .in('id', ids)
+          .eq('status', 'sent')
+      } catch {}
+    }
+  }
+
+  // Mark all unread messages from partner as read (double blue tick ✓✓)
   async markAsRead(messages) {
     if (!messages || messages.length === 0 || !this.spaceId) return
     const unreadIds = messages

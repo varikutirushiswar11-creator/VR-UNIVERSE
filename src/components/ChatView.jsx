@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import {
-  Send, Image as ImageIcon, Phone, Video, Heart, Check,
+  Send, Image as ImageIcon, Phone, Video, Heart, Check, CheckCheck,
   Clock, Sparkles, Smile, X, PhoneCall, PhoneIncoming, PhoneMissed,
   ArrowDown, Loader2, AlertCircle, Bell
 } from 'lucide-react'
@@ -279,14 +279,27 @@ export function ChatView({
                         </span>
 
                         {isMe && (
-                          <span className={`chat-status-icon ${msg.status}`}>
+                          <span
+                            className={`chat-status-icon ${msg.status || 'sent'}`}
+                            title={
+                              msg.status === 'sending'
+                                ? 'Sending...'
+                                : msg.status === 'read'
+                                  ? 'Read'
+                                  : msg.status === 'delivered'
+                                    ? 'Delivered to partner device'
+                                    : 'Sent'
+                            }
+                          >
                             {msg.status === 'sending' && <Clock size={11} className="animate-spin" />}
-                            {msg.status === 'sent' && <Check size={12} />}
-                            {msg.status === 'delivered' && <Check size={12} />}
+                            {(!msg.status || msg.status === 'sent') && (
+                              <Check size={13} strokeWidth={2.4} className="tick-single" />
+                            )}
+                            {msg.status === 'delivered' && (
+                              <CheckCheck size={14} strokeWidth={2.4} className="tick-double-delivered" />
+                            )}
                             {msg.status === 'read' && (
-                              <span className="read-checks" title="Read by partner">
-                                ✓✓
-                              </span>
+                              <CheckCheck size={14} strokeWidth={2.5} className="tick-double-read" />
                             )}
                             {msg.status === 'failed' && (
                               <button
