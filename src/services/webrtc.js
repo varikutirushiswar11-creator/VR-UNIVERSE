@@ -189,6 +189,7 @@ export class CallManager {
     this.wakeLock = null
     this.pendingOffer = null
     this.pendingIceCandidates = []
+    this.callLoggedForSession = false
 
     this.initSignalChannel()
   }
@@ -340,7 +341,6 @@ export class CallManager {
       this.callTimeoutTimer = setTimeout(() => {
         if (this.callState === 'calling' || this.callState === 'ringing') {
           this.endCall(true, 'No answer')
-          this.logCallRecord('missed', 0)
         }
       }, 45000)
     } catch (err) {
@@ -441,7 +441,10 @@ export class CallManager {
     soundEffects.stop()
     if (this.callTimeoutTimer) clearTimeout(this.callTimeoutTimer)
     this.sendSignal({ type: 'reject', reason: 'declined' })
-    this.logCallRecord('declined', 0)
+    if (!this.callLoggedForSession) {
+      this.callLoggedForSession = true
+      this.logCallRecord('missed', 0)
+    }
     this.cleanup()
     this.setCallState('idle')
   }
@@ -729,8 +732,19 @@ export class CallManager {
     }
 
     const duration = this.getDurationSeconds()
-    if (this.callState === 'connected' && duration > 0) {
-      this.logCallRecord('completed', duration)
+    if (!this.callLoggedForSession) {
+      if (this.callState === 'connected' || this.callState === 'reconnecting') {
+        this.callLoggedForSession = true
+        this.logCallRecord('completed', duration)
+      } else if (
+        this.callState === 'calling' ||
+        this.callState === 'ringing' ||
+        this.callState === 'connecting' ||
+        this.callState === 'incoming'
+      ) {
+        this.callLoggedForSession = true
+        this.logCallRecord('missed', 0)
+      }
     }
 
     if (notifyPartner) {
@@ -778,6 +792,8 @@ export class CallManager {
 
     this.pendingOffer = null
     this.pendingIceCandidates = []
+    this.callStartTime = null
+    this.callLoggedForSession = false
   }
 
   startCallDurationTimer() {
@@ -842,13 +858,10 @@ export class CallManager {
     }
 
     // Emit call summary into Chat timeline via onCallLog (zero 404s, instant + cloud persisted)
-    const isMissed = status === 'missed'
-    const isDeclined = status === 'declined'
-    const durText = durationSeconds > 0 ? ` • ${this.getFormattedDuration()}` : ''
-    const summaryText = isMissed
-      ? `Missed ${this.callType} call`
-      : isDeclined
-      ? `Declined ${this.callType} call`
+    const isUnconnected = status === 'missed' || status === 'declined'
+    const durText = durationSeconds > 0 ? ` · ${this.getFormattedDuration()}` : ''
+    const summaryText = isUnconnected
+      ? `Missed ${this.callType === 'video' ? 'video' : 'voice'} call`
       : `${this.callType === 'video' ? 'Video' : 'Voice'} call${durText}`
 
     try {

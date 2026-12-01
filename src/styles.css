@@ -5317,6 +5317,50 @@ html, body {
   }
 }
 
+.chat-call-card-row.compact {
+  display: flex;
+  justify-content: center;
+  margin: 2px 0;
+}
+
+.chat-call-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.88);
+  line-height: 1.2;
+}
+
+.chat-call-pill.missed {
+  background: rgba(255, 77, 109, 0.1);
+  border-color: rgba(255, 77, 109, 0.25);
+}
+
+.chat-call-pill-label {
+  font-weight: 600;
+}
+
+.chat-call-pill-time {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.chat-call-pill-back {
+  border: none;
+  background: rgba(255, 77, 109, 0.22);
+  color: #ff9cb0;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
 .call-ctrl-btn.active-filter {
   background: rgba(255, 139, 168, 0.28);
   border-color: rgba(255, 139, 168, 0.65);

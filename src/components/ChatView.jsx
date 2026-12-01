@@ -266,30 +266,28 @@ export function ChatView({
                   </div>
                 )}
 
-                {/* Call Event Card (Instagram Call History inside Chat) */}
+                {/* Compact Call Activity Pill (minimal vertical space) */}
                 {isCallEvent ? (
-                  <div className={`chat-call-card-row ${isMe ? 'me' : 'partner'}`}>
-                    <div className="chat-call-event-card">
-                      <div className="call-event-icon">
-                        {msg.content?.includes('Missed') || msg.content?.includes('Declined') ? (
-                          <PhoneMissed size={16} color="#ff6584" />
-                        ) : msg.call_type === 'video' ? (
-                          <Video size={16} color="#a8f0be" />
-                        ) : (
-                          <PhoneCall size={16} color="#a8f0be" />
-                        )}
-                      </div>
-                      <div className="call-event-text">
-                        <strong>{msg.content}</strong>
-                        <small>{formatMessageTime(msg.created_at)}</small>
-                      </div>
-                      <button
-                        className="call-back-btn"
-                        onClick={msg.call_type === 'video' ? onStartVideoCall : onStartVoiceCall}
-                        type="button"
-                      >
-                        {msg.content?.includes('Missed') || msg.content?.includes('Declined') ? 'Call Back' : 'Call Again'}
-                      </button>
+                  <div className="chat-call-card-row compact">
+                    <div className={`chat-call-pill ${msg.content?.includes('Missed') ? 'missed' : ''}`}>
+                      {msg.content?.includes('Missed') ? (
+                        <PhoneMissed size={13} color="#ff6584" />
+                      ) : msg.call_type === 'video' ? (
+                        <Video size={13} color="#a8f0be" />
+                      ) : (
+                        <PhoneCall size={13} color="#a8f0be" />
+                      )}
+                      <span className="chat-call-pill-label">{msg.content}</span>
+                      <span className="chat-call-pill-time">{formatMessageTime(msg.created_at)}</span>
+                      {msg.content?.includes('Missed') && (
+                        <button
+                          className="chat-call-pill-back"
+                          onClick={msg.call_type === 'video' ? onStartVideoCall : onStartVoiceCall}
+                          type="button"
+                        >
+                          Call Back
+                        </button>
+                      )}
                     </div>
                   </div>
                 ) : (
