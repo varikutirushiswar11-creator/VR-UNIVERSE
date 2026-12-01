@@ -2146,7 +2146,7 @@ export default function App() {
 
       // Refresh memories state with newly uploaded cloud public URLs
       try {
-        const { data: refreshedMem } = await supabase.from('memories').select('*').eq('space_id', targetSpaceId).neq('media_type', 'chat_msg').range(0, 1999)
+        const { data: refreshedMem } = await supabase.from('memories').select('*').eq('space_id', targetSpaceId).neq('media_type', 'chat_msg').neq('media_type', 'love_note').range(0, 1999)
         if (refreshedMem && refreshedMem.length > 0) {
           const freshMapped = refreshedMem.map(m => ({
             ...m,
@@ -3671,7 +3671,7 @@ export default function App() {
       try {
         const [{ data: alb }, { data: mem }] = await Promise.all([
           supabase.from('albums').select('*').eq('space_id', spaceRow.id).order('created_at', { ascending: true }),
-          supabase.from('memories').select('*').eq('space_id', spaceRow.id).neq('media_type', 'chat_msg').order('created_at', { ascending: false }).range(0, 1999)
+          supabase.from('memories').select('*').eq('space_id', spaceRow.id).neq('media_type', 'chat_msg').neq('media_type', 'love_note').order('created_at', { ascending: false }).range(0, 1999)
         ])
 
         // 1. Merge and preserve albums for this space
@@ -4085,7 +4085,7 @@ export default function App() {
             { data: dates }
           ] = await Promise.all([
             supabase.from('albums').select('*').eq('space_id', foundSpace.id).order('created_at', { ascending: true }),
-            supabase.from('memories').select('*').eq('space_id', foundSpace.id).neq('media_type', 'chat_msg').order('created_at', { ascending: false }).range(0, 1999),
+            supabase.from('memories').select('*').eq('space_id', foundSpace.id).neq('media_type', 'chat_msg').neq('media_type', 'love_note').order('created_at', { ascending: false }).range(0, 1999),
             supabase.from('love_notes').select('*').eq('space_id', foundSpace.id).order('created_at', { ascending: false }),
             supabase.from('special_dates').select('*').eq('space_id', foundSpace.id).order('date', { ascending: true })
           ])
@@ -5339,6 +5339,7 @@ export default function App() {
           <LoveNotesView
             spaceId={space?.id || DEFAULT_SPACE.id}
             currentUser={session?.user || { phone: '9652466818' }}
+            currentUserName={userName}
             isOwner={true}
           />
         )}

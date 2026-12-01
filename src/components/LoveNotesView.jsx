@@ -1,8 +1,46 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { Heart, Plus, Trash2, Sparkles, Send, X } from 'lucide-react'
 import { sanitizeInput } from '../services/security.js'
 import { formatDatePretty } from '../services/coupleFeatures.js'
 import { configured, supabase } from '../supabase.js'
+
+function serializeNoteRow(note) {
+  return {
+    id: note.id,
+    space_id: note.space_id,
+    media_type: 'love_note',
+    file_name: note.id,
+    storage_path: `notes/${note.id}`,
+    created_by: note.user_phone || '',
+    captured_at: (note.created_at || new Date().toISOString()).split('T')[0],
+    created_at: note.created_at || new Date().toISOString(),
+    title: JSON.stringify({
+      id: note.id,
+      space_id: note.space_id,
+      message: note.message,
+      color: note.color || 'rose',
+      author_name: note.author_name || 'Your Partner',
+      user_phone: note.user_phone || '',
+      created_at: note.created_at
+    })
+  }
+}
+
+function parseNoteRow(row) {
+  if (!row || row.media_type !== 'love_note') return null
+  try {
+    const parsed = typeof row.title === 'string' ? JSON.parse(row.title) : row.title
+    if (!parsed || !parsed.message) return null
+    return {
+      ...parsed,
+      id: parsed.id || row.id,
+      space_id: parsed.space_id || row.space_id,
+      created_at: parsed.created_at || row.created_at
+    }
+  } catch {
+    return null
+  }
+}
 
 export function LoveNotesView({
   spaceId,
@@ -12,51 +50,102 @@ export function LoveNotesView({
   onDeleteNote: propOnDelete,
   currentUserName = 'Love'
 }) {
+  const storageKey = `our_universe_love_notes_${spaceId || 'default'}`
+  const channelRef = useRef(null)
+
   const [internalNotes, setInternalNotes] = useState(() => {
     try {
-      const saved = localStorage.getItem('our_universe_love_notes')
-      return saved ? JSON.parse(saved) : [
-        {
-          id: 'note-1',
-          message: 'Meeting you was the sweetest thing that ever happened to me. I love our universe! ❤️',
-          color: 'rose',
-          author_name: 'Your Partner',
-          created_at: new Date().toISOString()
-        }
-      ]
+      const saved = localStorage.getItem(storageKey) || localStorage.getItem('our_universe_love_notes')
+      return saved ? JSON.parse(saved) : []
     } catch {
       return []
     }
   })
 
-  // Sync from Supabase on mount
+  // Sync from Supabase `memories` (media_type = 'love_note') + Realtime broadcast so both partners see notes immediately or upon joining
   useEffect(() => {
     if (!configured || !supabase || !spaceId) return
     let isMounted = true
 
-    supabase
-      .from('love_notes')
-      .select('*')
-      .eq('space_id', spaceId)
-      .order('created_at', { ascending: false })
-      .then(({ data, error }) => {
-        if (!error && data && data.length > 0 && isMounted) {
+    const loadNotesFromCloud = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('memories')
+          .select('*')
+          .eq('space_id', spaceId)
+          .eq('media_type', 'love_note')
+          .order('created_at', { ascending: false })
+
+        if (!error && Array.isArray(data) && isMounted) {
+          const cloudNotes = data.map(parseNoteRow).filter(Boolean)
           setInternalNotes(prev => {
             const map = new Map()
-            data.forEach(n => map.set(n.id, n))
-            prev.forEach(n => { if (!map.has(n.id)) map.set(n.id, n) })
+            cloudNotes.forEach(n => map.set(n.id, n))
+            prev.forEach(n => { if (n?.id && n.id !== 'note-1' && !map.has(n.id)) map.set(n.id, n) })
             const merged = Array.from(map.values()).sort((a, b) =>
               String(b.created_at || '').localeCompare(String(a.created_at || ''))
             )
-            try { localStorage.setItem('our_universe_love_notes', JSON.stringify(merged)) } catch {}
+            try { localStorage.setItem(storageKey, JSON.stringify(merged)) } catch {}
             return merged
           })
         }
-      })
-      .catch(() => {})
+      } catch {}
+    }
 
-    return () => { isMounted = false }
-  }, [spaceId])
+    loadNotesFromCloud()
+
+    const ch = supabase.channel(`space_notes_${spaceId}`, {
+      config: { broadcast: { self: false } }
+    })
+    ch
+      .on('broadcast', { event: 'new_note' }, (payload) => {
+        const incoming = payload?.payload
+        if (!incoming?.id || !isMounted) return
+        setInternalNotes(prev => {
+          if (prev.some(n => n.id === incoming.id)) return prev
+          const next = [incoming, ...prev]
+          try { localStorage.setItem(storageKey, JSON.stringify(next)) } catch {}
+          return next
+        })
+      })
+      .on('broadcast', { event: 'delete_note' }, (payload) => {
+        const delId = payload?.payload?.id
+        if (!delId || !isMounted) return
+        setInternalNotes(prev => {
+          const next = prev.filter(n => n.id !== delId)
+          try { localStorage.setItem(storageKey, JSON.stringify(next)) } catch {}
+          return next
+        })
+      })
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'memories', filter: `space_id=eq.${spaceId}` },
+        (payload) => {
+          if (!isMounted) return
+          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+            const parsed = parseNoteRow(payload.new)
+            if (!parsed) return
+            setInternalNotes(prev => {
+              if (prev.some(n => n.id === parsed.id)) return prev
+              const next = [parsed, ...prev]
+              try { localStorage.setItem(storageKey, JSON.stringify(next)) } catch {}
+              return next
+            })
+          } else if (payload.eventType === 'DELETE' && payload.old?.id) {
+            setInternalNotes(prev => prev.filter(n => n.id !== payload.old.id))
+          }
+        }
+      )
+      .subscribe()
+
+    channelRef.current = ch
+
+    return () => {
+      isMounted = false
+      try { supabase.removeChannel(ch) } catch {}
+      channelRef.current = null
+    }
+  }, [spaceId, storageKey])
 
   const notes = propNotes || internalNotes
 
@@ -82,8 +171,9 @@ export function LoveNotesView({
       propOnAdd({ message: clean, color, author_name: author })
     } else {
       const newNote = {
-        id: 'note-' + Date.now(),
+        id: 'note-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
         space_id: spaceId,
+        user_phone: currentUser?.phone || '',
         message: clean,
         color,
         author_name: author,
@@ -91,20 +181,18 @@ export function LoveNotesView({
       }
       setInternalNotes(prev => {
         const next = [newNote, ...prev]
-        try { localStorage.setItem('our_universe_love_notes', JSON.stringify(next)) } catch {}
+        try { localStorage.setItem(storageKey, JSON.stringify(next)) } catch {}
         return next
       })
 
-      // Supabase cloud insertion
+      // Broadcast live + persist to Supabase `memories` (media_type = 'love_note')
+      if (channelRef.current) {
+        try {
+          channelRef.current.send({ type: 'broadcast', event: 'new_note', payload: newNote })
+        } catch {}
+      }
       if (configured && supabase && spaceId) {
-        supabase.from('love_notes').insert({
-          id: newNote.id,
-          space_id: spaceId,
-          user_phone: currentUser?.phone || '9652466818',
-          author_name: author,
-          message: clean,
-          color: color
-        }).catch(() => {})
+        supabase.from('memories').upsert(serializeNoteRow(newNote)).then(null, () => {})
       }
     }
     setMessage('')
@@ -117,13 +205,17 @@ export function LoveNotesView({
     } else {
       setInternalNotes(prev => {
         const next = prev.filter(n => n.id !== id)
-        try { localStorage.setItem('our_universe_love_notes', JSON.stringify(next)) } catch {}
+        try { localStorage.setItem(storageKey, JSON.stringify(next)) } catch {}
         return next
       })
 
-      // Supabase cloud deletion
+      if (channelRef.current) {
+        try {
+          channelRef.current.send({ type: 'broadcast', event: 'delete_note', payload: { id } })
+        } catch {}
+      }
       if (configured && supabase) {
-        supabase.from('love_notes').delete().eq('id', id).catch(() => {})
+        supabase.from('memories').delete().eq('id', id).then(null, () => {})
       }
     }
   }
