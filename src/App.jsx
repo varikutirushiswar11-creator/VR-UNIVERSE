@@ -5055,33 +5055,6 @@ export default function App() {
       </header>
 
       <main className={`main-content ${((activeTab === 'together' && togetherSubTab === 'chat') || activeTab === 'chat') ? 'chat-screen-active' : ''}`}>
-        {/* Cloud Sync Progress Banner */}
-        {cloudSyncProgress?.active && (
-          <div style={{
-            margin: '0 0 16px',
-            padding: '16px',
-            borderRadius: '16px',
-            background: 'linear-gradient(135deg, rgba(255, 77, 109, 0.22), rgba(196, 164, 255, 0.22))',
-            border: '1px solid rgba(255, 77, 109, 0.45)',
-            boxShadow: '0 8px 32px rgba(0,0,0,0.35)'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, fontSize: '13px', color: '#fff' }}>
-                <Cloud size={17} style={{ color: '#ff4d6d' }} />
-                <span>Uploading Memories to Partner's Cloud...</span>
-              </div>
-              <span style={{ fontSize: '13px', fontWeight: 700, color: '#ff4d6d' }}>
-                {cloudSyncProgress.current} / {cloudSyncProgress.total} ({cloudSyncProgress.percent}%)
-              </span>
-            </div>
-            <div style={{ height: '6px', borderRadius: '999px', background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
-              <div style={{ height: '100%', width: `${cloudSyncProgress.percent}%`, background: 'linear-gradient(90deg, #ff4d6d, #c4a4ff)', transition: 'width 0.25s ease' }} />
-            </div>
-            <p style={{ margin: '8px 0 0', fontSize: '11px', color: 'rgba(255,255,255,0.75)' }}>
-              Please keep this screen open for 1–2 minutes while photos & videos sync so your partner can see all chapters!
-            </p>
-          </div>
-        )}
         {/* Instant Instagram-style Incoming Message Toast */}
         {incomingChatToast && (
           <div
