@@ -762,6 +762,22 @@ export default function App() {
       },
       onRemoteStream: (stream) => {
         setCallState(prev => ({ ...prev, remoteStream: stream }))
+      },
+      onCallLog: ({ callType, durationSeconds, summaryText }) => {
+        if (!chatServiceRef.current) return
+        const callMsg = chatServiceRef.current.createOptimisticMessage({
+          content: summaryText,
+          mediaType: 'call_event',
+          callType,
+          callDuration: durationSeconds
+        })
+        seenChatIdsRef.current.add(callMsg.id)
+        setChatMessages(prev => [...prev, callMsg])
+        chatServiceRef.current.sendOptimisticMessage(callMsg).then(confirmed => {
+          setChatMessages(prev =>
+            prev.map(m => (m.id === callMsg.id ? { ...m, ...confirmed, status: 'sent' } : m))
+          )
+        }).catch(() => {})
       }
     })
 
@@ -875,6 +891,9 @@ export default function App() {
         setChatMessages(prev =>
           prev.map(m => m.id === messageId ? { ...m, reactions } : m)
         )
+      },
+      onUnsend: (messageId) => {
+        setChatMessages(prev => prev.filter(m => m.id !== messageId && m.client_id !== messageId))
       }
     })
 
@@ -952,11 +971,17 @@ export default function App() {
     return () => window.visualViewport?.removeEventListener('resize', handleViewportResize)
   }, [])
 
-  function handleSendMessage({ content }) {
+  async function handleUnsendMessage(messageId) {
+    if (!messageId || !chatServiceRef.current) return
+    setChatMessages(prev => prev.filter(m => m.id !== messageId && m.client_id !== messageId))
+    await chatServiceRef.current.unsendMessage(messageId)
+  }
+
+  function handleSendMessage({ content, replyTo = null }) {
     if (!chatServiceRef.current || !content?.trim()) return
 
     // 1. Create immediate optimistic message (<5ms instant UI update)
-    const optMsg = chatServiceRef.current.createOptimisticMessage({ content: content.trim() })
+    const optMsg = chatServiceRef.current.createOptimisticMessage({ content: content.trim(), replyTo })
 
     // 2. Append to state immediately so the sender sees the bubble without delay
     setChatMessages(prev => [...prev, optMsg])
@@ -5116,6 +5141,7 @@ export default function App() {
             onStartVoiceCall={handleStartVoiceCall}
             onStartVideoCall={handleStartVideoCall}
             onToggleReaction={handleToggleChatReaction}
+            onUnsendMessage={handleUnsendMessage}
             isPartnerTyping={isPartnerTyping}
             isPartnerOnline={isPartnerOnline}
             notificationPermission={notifPermission}

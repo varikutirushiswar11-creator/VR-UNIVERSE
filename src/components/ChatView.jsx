@@ -2,11 +2,12 @@ import React, { useState, useEffect, useRef } from 'react'
 import {
   Send, Image as ImageIcon, Phone, Video, Heart, Check, CheckCheck,
   Clock, Sparkles, Smile, X, PhoneCall, PhoneIncoming, PhoneMissed,
-  ArrowDown, Loader2, AlertCircle, Bell
+  ArrowDown, Loader2, AlertCircle, Bell, CornerUpLeft, Trash2
 } from 'lucide-react'
 import { isSamePhone } from '../services/chat.js'
 
 const QUICK_EMOJIS = ['❤️', '🥰', '✨', '💋', '🌹', '🥺', '🔥', '💕']
+const REACTION_EMOJIS = ['❤️', '😂', '😮', '😢', '🙏', '🔥']
 
 export function ChatView({
   spaceId,
@@ -19,6 +20,7 @@ export function ChatView({
   onStartVoiceCall,
   onStartVideoCall,
   onToggleReaction,
+  onUnsendMessage,
   isPartnerTyping = false,
   isPartnerOnline = false,
   onEnableNotifications,
@@ -32,6 +34,8 @@ export function ChatView({
   const [selectedPhotoPreview, setSelectedPhotoPreview] = useState(null)
   const [sendingMedia, setSendingMedia] = useState(false)
   const [activeMediaLightbox, setActiveMediaLightbox] = useState(null)
+  const [replyToMessage, setReplyToMessage] = useState(null)
+  const [activeActionMsgId, setActiveActionMsgId] = useState(null)
 
   const messagesEndRef = useRef(null)
   const fileInputRef = useRef(null)
@@ -54,8 +58,20 @@ export function ChatView({
     if (e) e.preventDefault()
     if (!inputText.trim()) return
 
-    onSendMessage({ content: inputText.trim() })
+    onSendMessage({
+      content: inputText.trim(),
+      replyTo: replyToMessage
+        ? {
+            id: replyToMessage.id,
+            sender_name: isSamePhone(replyToMessage.sender_phone, currentUser?.phone)
+              ? 'You'
+              : (replyToMessage.sender_name || partnerName),
+            content: replyToMessage.media_type === 'image' ? '📷 Photo' : (replyToMessage.content || '').slice(0, 90)
+          }
+        : null
+    })
     setInputText('')
+    setReplyToMessage(null)
     setShowEmojiPicker(false)
   }
 
@@ -218,13 +234,15 @@ export function ChatView({
                   </div>
                 )}
 
-                {/* Call Event Bubble */}
+                {/* Call Event Card (Instagram Call History inside Chat) */}
                 {isCallEvent ? (
                   <div className={`chat-call-card-row ${isMe ? 'me' : 'partner'}`}>
                     <div className="chat-call-event-card">
                       <div className="call-event-icon">
-                        {msg.content?.includes('Missed') ? (
+                        {msg.content?.includes('Missed') || msg.content?.includes('Declined') ? (
                           <PhoneMissed size={16} color="#ff6584" />
+                        ) : msg.call_type === 'video' ? (
+                          <Video size={16} color="#a8f0be" />
                         ) : (
                           <PhoneCall size={16} color="#a8f0be" />
                         )}
@@ -233,15 +251,13 @@ export function ChatView({
                         <strong>{msg.content}</strong>
                         <small>{formatMessageTime(msg.created_at)}</small>
                       </div>
-                      {msg.content?.includes('Missed') && (
-                        <button
-                          className="call-back-btn"
-                          onClick={msg.call_type === 'video' ? onStartVideoCall : onStartVoiceCall}
-                          type="button"
-                        >
-                          Call Back
-                        </button>
-                      )}
+                      <button
+                        className="call-back-btn"
+                        onClick={msg.call_type === 'video' ? onStartVideoCall : onStartVoiceCall}
+                        type="button"
+                      >
+                        {msg.content?.includes('Missed') || msg.content?.includes('Declined') ? 'Call Back' : 'Call Again'}
+                      </button>
                     </div>
                   </div>
                 ) : (
@@ -252,6 +268,14 @@ export function ChatView({
                       onDoubleClick={() => onToggleReaction && onToggleReaction(msg, '❤️')}
                       title="Double-tap to heart"
                     >
+                      {/* Quoted Reply Snippet (Instagram DM style) */}
+                      {msg.reply_to && (
+                        <div className="chat-reply-quote">
+                          <span className="chat-reply-quote-sender">{msg.reply_to.sender_name || 'Reply'}</span>
+                          <span className="chat-reply-quote-text">{msg.reply_to.content}</span>
+                        </div>
+                      )}
+
                       {/* Photo Attachment */}
                       {isImage && (
                         <div
@@ -343,15 +367,59 @@ export function ChatView({
                       )}
                     </div>
 
-                    {/* Quick Reaction Button (heart) */}
-                    <button
-                      className="chat-quick-react-btn"
-                      onClick={() => onToggleReaction(msg, '❤️')}
-                      title="React with heart"
-                      type="button"
-                    >
-                      <Heart size={12} />
-                    </button>
+                    {/* Instagram-style Action Buttons: React Picker, Reply, Unsend */}
+                    <div className="chat-bubble-hover-actions" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', position: 'relative' }}>
+                      <button
+                        className="chat-quick-react-btn"
+                        onClick={() => setActiveActionMsgId(prev => prev === msg.id ? null : msg.id)}
+                        title="React"
+                        type="button"
+                      >
+                        <Smile size={12} />
+                      </button>
+                      <button
+                        className="chat-quick-react-btn"
+                        onClick={() => {
+                          setReplyToMessage(msg)
+                          setActiveActionMsgId(null)
+                        }}
+                        title="Reply"
+                        type="button"
+                      >
+                        <CornerUpLeft size={12} />
+                      </button>
+                      {isMe && onUnsendMessage && (
+                        <button
+                          className="chat-quick-react-btn"
+                          onClick={() => {
+                            setActiveActionMsgId(null)
+                            onUnsendMessage(msg.id)
+                          }}
+                          title="Unsend message"
+                          type="button"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+
+                      {activeActionMsgId === msg.id && (
+                        <div className="chat-reaction-popover">
+                          {REACTION_EMOJIS.map((em) => (
+                            <button
+                              key={em}
+                              type="button"
+                              className="chat-reaction-popover-btn"
+                              onClick={() => {
+                                onToggleReaction && onToggleReaction(msg, em)
+                                setActiveActionMsgId(null)
+                              }}
+                            >
+                              {em}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </React.Fragment>
@@ -376,6 +444,28 @@ export function ChatView({
 
       {/* 3. Input Controls Bar */}
       <div className="chat-input-container">
+        {/* Reply Quote Preview Bar */}
+        {replyToMessage && (
+          <div className="chat-reply-preview-bar">
+            <div className="chat-reply-preview-copy">
+              <strong>
+                Replying to {isSamePhone(replyToMessage.sender_phone, currentUser?.phone) ? 'yourself' : (replyToMessage.sender_name || partnerName)}
+              </strong>
+              <span>
+                {replyToMessage.media_type === 'image' ? '📷 Photo' : replyToMessage.content}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="chat-icon-btn"
+              onClick={() => setReplyToMessage(null)}
+              aria-label="Cancel reply"
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
+
         {/* Quick Emoji Bar (Toggled or inline) */}
         {showEmojiPicker && (
           <div className="chat-quick-emojis">

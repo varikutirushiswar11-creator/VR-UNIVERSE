@@ -37,6 +37,7 @@ function serializeChatRow(msg) {
       call_duration_seconds: msg.call_duration_seconds,
       status: msg.status || 'sent',
       reactions: msg.reactions || {},
+      reply_to: msg.reply_to || null,
       created_at: msg.created_at,
       read_at: msg.read_at || null
     })
@@ -60,7 +61,7 @@ function parseChatRow(row) {
 }
 
 export class ChatService {
-  constructor({ supabase, spaceId, currentUser, onMessage, onTyping, onDeliveryReceipt, onReadReceipt, onReaction, onPresence }) {
+  constructor({ supabase, spaceId, currentUser, onMessage, onTyping, onDeliveryReceipt, onReadReceipt, onReaction, onPresence, onUnsend }) {
     this.supabase = supabase
     this.spaceId = spaceId
     this.currentUser = currentUser
@@ -70,6 +71,7 @@ export class ChatService {
     this.onReadReceipt = onReadReceipt || (() => {})
     this.onReaction = onReaction || (() => {})
     this.onPresence = onPresence || (() => {})
+    this.onUnsend = onUnsend || (() => {})
 
     this.channel = null
     this.typingTimeout = null
@@ -142,6 +144,13 @@ export class ChatService {
           this.onReaction(data.message_id, data.reactions)
         }
       })
+      .on('broadcast', { event: 'unsend_message' }, (payload) => {
+        const data = payload?.payload
+        if (data?.message_id) {
+          this.removeLocalMessage(data.message_id)
+          this.onUnsend(data.message_id)
+        }
+      })
       // 2. Postgres Changes listener on memories (chat_msg rows) for reliable catch-up
       .on(
         'postgres_changes',
@@ -202,7 +211,7 @@ export class ChatService {
   }
 
   // Create an immediate optimistic message representation
-  createOptimisticMessage({ content = '', mediaUrl = null, mediaType = 'text', callType = null, callDuration = 0 }) {
+  createOptimisticMessage({ content = '', mediaUrl = null, mediaType = 'text', callType = null, callDuration = 0, replyTo = null }) {
     const timestamp = Date.now()
     const rand = Math.random().toString(36).substring(2, 8)
     const clientId = `cmsg_${timestamp}_${rand}`
@@ -220,6 +229,7 @@ export class ChatService {
       media_type: mediaType,
       call_type: callType,
       call_duration_seconds: callDuration,
+      reply_to: replyTo || null,
       status: 'sending',
       reactions: {},
       created_at: new Date().toISOString()
@@ -463,6 +473,36 @@ export class ChatService {
     }
 
     return currentReactions
+  }
+
+  // Instagram-style Unsend (deletes on both devices + cloud)
+  async unsendMessage(messageId) {
+    if (!messageId) return
+    if (this.channel) {
+      try {
+        this.channel.send({
+          type: 'broadcast',
+          event: 'unsend_message',
+          payload: { message_id: messageId }
+        })
+      } catch {}
+    }
+
+    this.removeLocalMessage(messageId)
+
+    if (this.supabase?.from) {
+      try {
+        await this.supabase.from('memories').delete().eq('id', messageId)
+      } catch {}
+    }
+  }
+
+  removeLocalMessage(messageId) {
+    try {
+      const current = this.getLocalCachedMessages(150)
+      const filtered = current.filter((m) => m.id !== messageId && m.client_id !== messageId)
+      this.cacheMessagesLocally(filtered)
+    } catch {}
   }
 
   updateLocalMessageStatuses(ids, newStatus) {

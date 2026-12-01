@@ -163,12 +163,13 @@ export const soundEffects = new CallSoundEffects()
 
 // WebRTC Call Manager
 export class CallManager {
-  constructor({ supabase, spaceId, currentUser, onStateChange, onRemoteStream }) {
+  constructor({ supabase, spaceId, currentUser, onStateChange, onRemoteStream, onCallLog }) {
     this.supabase = supabase
     this.spaceId = spaceId
     this.currentUser = currentUser
     this.onStateChange = onStateChange || (() => {})
     this.onRemoteStream = onRemoteStream || (() => {})
+    this.onCallLog = onCallLog || (() => {})
 
     this.peerConnection = null
     this.localStream = null
@@ -546,8 +547,10 @@ export class CallManager {
         soundEffects.stop()
         this.setCallState('connected')
         this.startCallDurationTimer()
+        this.tuneMediaQuality()
       } else if (state === 'disconnected') {
         this.setCallState('reconnecting')
+        try { this.peerConnection?.restartIce?.() } catch {}
       } else if (state === 'failed') {
         this.endCall(false, 'Call connection lost')
       }
@@ -563,22 +566,48 @@ export class CallManager {
         if (this.callState !== 'connected') {
           this.setCallState('connected')
           this.startCallDurationTimer()
+          this.tuneMediaQuality()
         }
       } else if (iceState === 'disconnected') {
         this.setCallState('reconnecting')
+        try { this.peerConnection?.restartIce?.() } catch {}
       } else if (iceState === 'failed') {
         this.endCall(false, 'Call connection failed')
       }
     }
   }
 
-  // Acquire media stream (Microphone & Camera)
+  // Boost Opus voice bitrate & HD 720p video framerate stability
+  async tuneMediaQuality() {
+    if (!this.peerConnection?.getSenders) return
+    try {
+      const senders = this.peerConnection.getSenders()
+      for (const sender of senders) {
+        if (!sender.track) continue
+        const params = sender.getParameters()
+        if (!params.encodings || params.encodings.length === 0) {
+          params.encodings = [{}]
+        }
+        if (sender.track.kind === 'video') {
+          params.encodings[0].maxBitrate = 1500000 // 1.5 Mbps crisp 720p30
+          params.degradationPreference = 'maintain-framerate'
+        } else if (sender.track.kind === 'audio') {
+          params.encodings[0].maxBitrate = 64000 // 64 kbps HD Opus voice
+        }
+        await sender.setParameters(params).catch(() => {})
+      }
+    } catch {}
+  }
+
+  // Acquire media stream (HD Microphone & Camera)
   async getMediaStream(callType) {
     const isVideo = callType === 'video'
     const audioConstraints = {
       echoCancellation: true,
       noiseSuppression: true,
-      autoGainControl: true
+      autoGainControl: true,
+      sampleRate: 48000,
+      channelCount: 1
     }
 
     const videoConstraints = isVideo
@@ -586,7 +615,7 @@ export class CallManager {
           facingMode: this.facingMode,
           width: { ideal: 1280, max: 1920 },
           height: { ideal: 720, max: 1080 },
-          frameRate: { ideal: 30, min: 15 }
+          frameRate: { ideal: 30, min: 20, max: 30 }
         }
       : false
 
@@ -783,42 +812,25 @@ export class CallManager {
       ended_at: new Date().toISOString()
     }
 
-    // Save to Supabase call_logs table if available
-    if (this.supabase) {
-      try {
-        await this.supabase.from('call_logs').insert(callRecord)
-      } catch (err) {
-        console.warn('[CallManager] call_logs save notice:', err)
-      }
+    // Emit call summary into Chat timeline via onCallLog (zero 404s, instant + cloud persisted)
+    const isMissed = status === 'missed'
+    const isDeclined = status === 'declined'
+    const durText = durationSeconds > 0 ? ` • ${this.getFormattedDuration()}` : ''
+    const summaryText = isMissed
+      ? `Missed ${this.callType} call`
+      : isDeclined
+      ? `Declined ${this.callType} call`
+      : `${this.callType === 'video' ? 'Video' : 'Voice'} call${durText}`
 
-      // Also post a romantic call summary message into chat_messages
-      try {
-        const isMissed = status === 'missed'
-        const isDeclined = status === 'declined'
-        const durText = durationSeconds > 0 ? ` (${this.getFormattedDuration()})` : ''
-        const summaryText = isMissed
-          ? `📵 Missed ${this.callType} call`
-          : isDeclined
-          ? `❌ Declined ${this.callType} call`
-          : `📞 ${this.callType === 'video' ? 'Video' : 'Voice'} call ended${durText}`
-
-        await this.supabase.from('chat_messages').insert({
-          id: 'msg-call-' + Date.now(),
-          space_id: this.spaceId,
-          sender_id: this.currentUser?.id || 'user',
-          sender_phone: this.currentUser?.phone || '',
-          sender_name: this.currentUser?.name || 'My Love',
-          content: summaryText,
-          media_type: 'call_event',
-          call_type: this.callType,
-          call_duration_seconds: durationSeconds,
-          status: 'sent',
-          client_id: 'call-msg-' + Date.now()
-        })
-      } catch (chatErr) {
-        console.warn('[CallManager] chat_messages call record notice:', chatErr)
-      }
-    }
+    try {
+      this.onCallLog({
+        callType: this.callType,
+        status,
+        durationSeconds,
+        summaryText,
+        callRecord
+      })
+    } catch {}
 
     // Save to local call history
     try {

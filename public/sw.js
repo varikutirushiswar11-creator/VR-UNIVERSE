@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v77 - Cloud Chat Persistence + Sync Notification Fix)
-const CACHE_NAME = 'our-universe-offline-v77'
+// Service Worker for Our Little Universe PWA (v78 - Full Instagram Chat, HD Calls & In-Chat Call History)
+const CACHE_NAME = 'our-universe-offline-v78'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,13 +22,13 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-DeX6cDnm.js',
-  '/assets/vendor-react-BL_ssQL1.js',
+  '/assets/index-fFJnMdt_.js',
+  '/assets/vendor-react-ltAUTCM8.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
-  '/assets/vendor-icons-DosG6l4B.js',
-  '/assets/partnerSync-usfF_Tns.js',
-  '/assets/bundler-yv0TojvJ.js',
-  '/assets/index-xlM83Cis.css'
+  '/assets/vendor-icons-BIWLZGPg.js',
+  '/assets/partnerSync-CHG3InJh.js',
+  '/assets/bundler-CCF-oXtw.js',
+  '/assets/index-CZqg35F5.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately
