@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react'
 import {
   Send, Image as ImageIcon, Phone, Video, Heart, Check, CheckCheck,
   Clock, Sparkles, Smile, X, PhoneCall, PhoneIncoming, PhoneMissed,
-  ArrowDown, Loader2, AlertCircle, Bell, CornerUpLeft, Trash2
+  ArrowDown, Loader2, AlertCircle, Bell, CornerUpLeft, Trash2,
+  ArrowUpRight, ArrowDownLeft
 } from 'lucide-react'
 import { isSamePhone } from '../services/chat.js'
 
@@ -266,10 +267,15 @@ export function ChatView({
                   </div>
                 )}
 
-                {/* Compact Call Activity Pill (minimal vertical space) */}
+                {/* Compact Call Activity Pill (Right = You started, Left = Partner started) */}
                 {isCallEvent ? (
-                  <div className="chat-call-card-row compact">
-                    <div className={`chat-call-pill ${msg.content?.includes('Missed') ? 'missed' : ''}`}>
+                  <div className={`chat-call-card-row compact ${isMe ? 'me' : 'partner'}`}>
+                    <div className={`chat-call-pill ${isMe ? 'outgoing' : 'incoming'} ${msg.content?.includes('Missed') ? 'missed' : ''}`}>
+                      {isMe ? (
+                        <ArrowUpRight size={13} color={msg.content?.includes('Missed') ? '#ff6584' : '#a8f0be'} />
+                      ) : (
+                        <ArrowDownLeft size={13} color={msg.content?.includes('Missed') ? '#ff6584' : '#7dd3fc'} />
+                      )}
                       {msg.content?.includes('Missed') ? (
                         <PhoneMissed size={13} color="#ff6584" />
                       ) : msg.call_type === 'video' ? (
@@ -277,7 +283,11 @@ export function ChatView({
                       ) : (
                         <PhoneCall size={13} color="#a8f0be" />
                       )}
-                      <span className="chat-call-pill-label">{msg.content}</span>
+                      <span className="chat-call-pill-label">
+                        {msg.content?.includes('started')
+                          ? msg.content
+                          : `${isMe ? 'You' : partnerName} started · ${msg.content}`}
+                      </span>
                       {!msg.content?.includes('(') && (
                         <span className="chat-call-pill-time">{formatMessageTime(msg.created_at)}</span>
                       )}

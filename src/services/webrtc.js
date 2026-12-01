@@ -190,6 +190,7 @@ export class CallManager {
     this.pendingOffer = null
     this.pendingIceCandidates = []
     this.callLoggedForSession = false
+    this.isOutgoingCall = false
     this.callerName = ''
     this.callInitiatedAt = null
 
@@ -295,6 +296,7 @@ export class CallManager {
     try {
       this.callType = callType
       this.partner = partner || { name: 'My Love', phone: 'partner' }
+      this.isOutgoingCall = true
       this.callerName = this.currentUser?.name || this.currentUser?.phone || 'You'
       this.callInitiatedAt = Date.now()
       this.callLoggedForSession = false
@@ -368,6 +370,7 @@ export class CallManager {
 
     this.callType = signal.callType || 'voice'
     this.partner = signal.caller || { name: 'My Love', phone: signal.senderPhone }
+    this.isOutgoingCall = false
     this.callerName = signal.caller?.name || signal.caller?.phone || this.partner?.name || 'Partner'
     this.callInitiatedAt = Date.now()
     this.callLoggedForSession = false
@@ -444,15 +447,11 @@ export class CallManager {
     }
   }
 
-  // Reject incoming call
+  // Reject incoming call (caller logs the missed call once upon receiving 'reject')
   rejectCall() {
     soundEffects.stop()
     if (this.callTimeoutTimer) clearTimeout(this.callTimeoutTimer)
     this.sendSignal({ type: 'reject', reason: 'declined' })
-    if (!this.callLoggedForSession) {
-      this.callLoggedForSession = true
-      this.logCallRecord('missed', 0)
-    }
     this.cleanup()
     this.setCallState('idle')
   }
@@ -740,15 +739,15 @@ export class CallManager {
     }
 
     const duration = this.getDurationSeconds()
-    if (!this.callLoggedForSession) {
+    // Only the caller (who started the call) logs the call event so it never duplicates on both phones
+    if (!this.callLoggedForSession && this.isOutgoingCall) {
       if (this.callState === 'connected' || this.callState === 'reconnecting') {
         this.callLoggedForSession = true
         this.logCallRecord('completed', duration)
       } else if (
         this.callState === 'calling' ||
         this.callState === 'ringing' ||
-        this.callState === 'connecting' ||
-        this.callState === 'incoming'
+        this.callState === 'connecting'
       ) {
         this.callLoggedForSession = true
         this.logCallRecord('missed', 0)
@@ -803,6 +802,7 @@ export class CallManager {
     this.callStartTime = null
     this.callInitiatedAt = null
     this.callerName = ''
+    this.isOutgoingCall = false
     this.callLoggedForSession = false
   }
 

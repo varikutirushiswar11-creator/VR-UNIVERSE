@@ -5323,6 +5323,24 @@ html, body {
   margin: 2px 0;
 }
 
+.chat-call-card-row.compact.me {
+  justify-content: flex-end;
+}
+
+.chat-call-card-row.compact.partner {
+  justify-content: flex-start;
+}
+
+.chat-call-pill.outgoing {
+  background: rgba(168, 240, 190, 0.08);
+  border-color: rgba(168, 240, 190, 0.24);
+}
+
+.chat-call-pill.incoming {
+  background: rgba(125, 211, 252, 0.08);
+  border-color: rgba(125, 211, 252, 0.24);
+}
+
 .chat-call-pill {
   display: inline-flex;
   align-items: center;

@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v93 - Call Starter Name + Start/End Timing in Chat)
-const CACHE_NAME = 'our-universe-offline-v93'
+// Service Worker for Our Little Universe PWA (v94 - Single-Entry Left/Right Call Activity Pills)
+const CACHE_NAME = 'our-universe-offline-v94'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,13 +22,13 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-BjQYxWnI.js',
-  '/assets/vendor-react-D5YaJ9TX.js',
+  '/assets/index-CLkoZwZv.js',
+  '/assets/vendor-react-BTlwdiQy.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
-  '/assets/vendor-icons-DJt0b2lS.js',
-  '/assets/partnerSync-VUb9w8N7.js',
-  '/assets/bundler-BeTqF_tv.js',
-  '/assets/index-DgM8XVgX.css'
+  '/assets/vendor-icons-BQbTd4JI.js',
+  '/assets/partnerSync-BMQIrQng.js',
+  '/assets/bundler-owNmmVhp.js',
+  '/assets/index-CnVcA7cQ.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately
