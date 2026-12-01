@@ -382,14 +382,19 @@ export class ChatService {
     this.updateCloudChatStatuses(unreadIds, 'read')
   }
 
-  async updateCloudChatStatuses(ids, newStatus) {
+  async updateCloudChatStatuses(ids, newStatus, retryCount = 0) {
     if (!this.supabase?.from || !ids || ids.length === 0) return
     try {
       const { data: rows } = await this.supabase
         .from('memories')
         .select('*')
         .in('id', ids)
-      if (!Array.isArray(rows)) return
+      if (!Array.isArray(rows) || rows.length === 0) {
+        if (retryCount < 2) {
+          setTimeout(() => this.updateCloudChatStatuses(ids, newStatus, retryCount + 1), 650)
+        }
+        return
+      }
       const rank = { sending: 0, sent: 1, delivered: 2, read: 3 }
       for (const row of rows) {
         const parsed = parseChatRow(row)

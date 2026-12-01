@@ -2996,31 +2996,35 @@
    Romantic Dark Theme, Smooth Glassmorphism & Mobile-Friendly Controls
    ========================================================================== */
 
-/* 1. Chat View Container */
+/* 1. Chat View Container (Natural page flow, no nested scroll block) */
 .chat-view-container {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 140px);
+  min-height: calc(100vh - 160px);
+  height: auto;
   max-width: 820px;
   margin: 0 auto;
   position: relative;
   background: rgba(18, 14, 27, 0.6);
   border-radius: 24px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  overflow: hidden;
+  overflow: visible;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.4);
 }
 
 /* Chat Header */
 .chat-header {
+  position: sticky;
+  top: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 14px 20px;
-  background: rgba(24, 18, 36, 0.85);
+  background: rgba(24, 18, 36, 0.92);
   backdrop-filter: blur(16px);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  z-index: 5;
+  border-radius: 24px 24px 0 0;
+  z-index: 15;
 }
 
 .chat-header-user {
@@ -3105,15 +3109,14 @@
   transform: scale(1.05);
 }
 
-/* Chat Messages Scroll Feed */
+/* Chat Messages Feed (flows naturally without inner scrollbar) */
 .chat-messages-scroll {
   flex: 1;
-  overflow-y: auto;
+  overflow: visible;
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  scroll-behavior: smooth;
 }
 
 .load-earlier-wrapper {
@@ -5141,8 +5144,8 @@ html, body {
   }
 
   .chat-view-container {
-    height: calc(100dvh - 185px);
-    min-height: 400px;
+    height: auto;
+    min-height: calc(100dvh - 185px);
     border-radius: 22px;
     border: 1px solid rgba(255, 139, 168, 0.16);
     background: linear-gradient(180deg, rgba(22, 16, 34, 0.88) 0%, rgba(13, 9, 22, 0.94) 100%);
@@ -5150,7 +5153,19 @@ html, body {
   }
 
   body.keyboard-open .chat-view-container {
-    height: calc(100dvh - 96px);
+    height: auto;
+    min-height: calc(100dvh - 96px);
+  }
+
+  .chat-input-container {
+    position: sticky;
+    bottom: 78px;
+    z-index: 15;
+    border-radius: 0 0 22px 22px;
+  }
+
+  body.keyboard-open .chat-input-container {
+    bottom: 0;
   }
 
   .chat-header {

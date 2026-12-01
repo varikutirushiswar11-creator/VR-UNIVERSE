@@ -44,9 +44,14 @@ export function ChatView({
   const partnerName = partner?.name || 'My Love'
   const partnerPhone = partner?.phone || ''
 
-  // Scroll to bottom on mount and when new messages arrive
+  // Scroll to bottom immediately on mount so latest message is visible first (previous messages above)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    messagesEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' })
+  }, [])
+
+  // Smooth scroll when new messages arrive or partner is typing
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [messages.length, isPartnerTyping])
 
   function handleInputChange(e) {
@@ -99,7 +104,7 @@ export function ChatView({
     if (!isoString) return ''
     try {
       const dt = new Date(isoString)
-      return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      return dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
     } catch {
       return ''
     }
@@ -188,6 +193,33 @@ export function ChatView({
           </button>
         </div>
       </div>
+
+      {/* Mobile Notification Permission Banner (1-tap enable) */}
+      {notificationPermission === 'default' && onEnableNotifications && (
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={onEnableNotifications}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            padding: '9px 14px',
+            background: 'linear-gradient(90deg, rgba(255,77,109,0.22), rgba(196,164,255,0.18))',
+            borderBottom: '1px solid rgba(255, 139, 168, 0.3)',
+            fontSize: '12px',
+            color: '#fff',
+            cursor: 'pointer'
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+            <Bell size={14} color="#ff8ba8" />
+            <span>Tap to get mobile notifications for new messages</span>
+          </span>
+          <span style={{ fontWeight: 700, color: '#ff8ba8', flexShrink: 0 }}>Enable</span>
+        </div>
+      )}
 
       {/* 2. Messages List */}
       <div className="chat-messages-scroll" ref={chatScrollContainerRef}>

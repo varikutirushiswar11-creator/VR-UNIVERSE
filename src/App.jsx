@@ -871,6 +871,8 @@ export default function App() {
             if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
             toastTimerRef.current = setTimeout(() => setIncomingChatToast(null), 5000)
             triggerMobileNotification(sender, preview)
+          } else {
+            chatServiceRef.current?.markAsRead([newMsg])
           }
         }
       },
@@ -949,6 +951,9 @@ export default function App() {
           .map(m => m.id)
         if (undeliveredPartnerIds.length > 0) {
           chatServiceRef.current?.acknowledgeDelivered(undeliveredPartnerIds)
+        }
+        if (activeChatOpenRef.current && !document.hidden) {
+          chatServiceRef.current?.markAsRead(msgs)
         }
       })
     }
