@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v90 - Earpiece Default & Earpiece/Speaker Toggle)
-const CACHE_NAME = 'our-universe-offline-v90'
+// Service Worker for Our Little Universe PWA (v91 - Edge-to-Edge Fullscreen Mobile Chat)
+const CACHE_NAME = 'our-universe-offline-v91'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,13 +22,13 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-uE0wSXX2.js',
+  '/assets/index-BixP7rqU.js',
   '/assets/vendor-react-D5YaJ9TX.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-DJt0b2lS.js',
-  '/assets/partnerSync-r_5nY49Z.js',
+  '/assets/partnerSync-DzSOUY1C.js',
   '/assets/bundler-BeTqF_tv.js',
-  '/assets/index-CJjvApRb.css'
+  '/assets/index-C-YCAKiY.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately
