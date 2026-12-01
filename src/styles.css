@@ -5326,14 +5326,18 @@ html, body {
 .chat-call-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 94%;
   padding: 5px 12px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  font-size: 11.5px;
+  font-size: 11px;
   color: rgba(255, 255, 255, 0.88);
-  line-height: 1.2;
+  line-height: 1.25;
+  text-align: center;
 }
 
 .chat-call-pill.missed {

@@ -278,7 +278,9 @@ export function ChatView({
                         <PhoneCall size={13} color="#a8f0be" />
                       )}
                       <span className="chat-call-pill-label">{msg.content}</span>
-                      <span className="chat-call-pill-time">{formatMessageTime(msg.created_at)}</span>
+                      {!msg.content?.includes('(') && (
+                        <span className="chat-call-pill-time">{formatMessageTime(msg.created_at)}</span>
+                      )}
                       {msg.content?.includes('Missed') && (
                         <button
                           className="chat-call-pill-back"

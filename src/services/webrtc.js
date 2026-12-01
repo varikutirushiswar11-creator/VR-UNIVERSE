@@ -190,6 +190,8 @@ export class CallManager {
     this.pendingOffer = null
     this.pendingIceCandidates = []
     this.callLoggedForSession = false
+    this.callerName = ''
+    this.callInitiatedAt = null
 
     this.initSignalChannel()
   }
@@ -293,6 +295,9 @@ export class CallManager {
     try {
       this.callType = callType
       this.partner = partner || { name: 'My Love', phone: 'partner' }
+      this.callerName = this.currentUser?.name || this.currentUser?.phone || 'You'
+      this.callInitiatedAt = Date.now()
+      this.callLoggedForSession = false
       this.pendingIceCandidates = []
       this.setCallState('calling')
       soundEffects.startOutgoingRingtone()
@@ -363,6 +368,9 @@ export class CallManager {
 
     this.callType = signal.callType || 'voice'
     this.partner = signal.caller || { name: 'My Love', phone: signal.senderPhone }
+    this.callerName = signal.caller?.name || signal.caller?.phone || this.partner?.name || 'Partner'
+    this.callInitiatedAt = Date.now()
+    this.callLoggedForSession = false
     this.pendingOffer = signal.sdp
     this.pendingIceCandidates = []
 
@@ -793,6 +801,8 @@ export class CallManager {
     this.pendingOffer = null
     this.pendingIceCandidates = []
     this.callStartTime = null
+    this.callInitiatedAt = null
+    this.callerName = ''
     this.callLoggedForSession = false
   }
 
@@ -857,12 +867,26 @@ export class CallManager {
       ended_at: new Date().toISOString()
     }
 
-    // Emit call summary into Chat timeline via onCallLog (zero 404s, instant + cloud persisted)
+    // Emit call summary into Chat timeline via onCallLog (who started + start/end timing)
+    const fmt12 = (ms) => {
+      try {
+        return new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+      } catch {
+        return ''
+      }
+    }
+    const starterRaw = String(this.callerName || this.currentUser?.name || 'Partner')
+    const starter = starterRaw.split('(')[0].trim() || 'Partner'
+    const callLabel = this.callType === 'video' ? 'video call' : 'voice call'
+    const startMs = this.callStartTime || this.callInitiatedAt || Date.now()
+    const endMs = Date.now()
+    const startStr = fmt12(startMs)
+    const endStr = fmt12(endMs)
     const isUnconnected = status === 'missed' || status === 'declined'
-    const durText = durationSeconds > 0 ? ` · ${this.getFormattedDuration()}` : ''
+
     const summaryText = isUnconnected
-      ? `Missed ${this.callType === 'video' ? 'video' : 'voice'} call`
-      : `${this.callType === 'video' ? 'Video' : 'Voice'} call${durText}`
+      ? `${starter} started ${callLabel} · Missed (${startStr})`
+      : `${starter} started ${callLabel} · ${startStr} - ${endStr} (${this.getFormattedDuration()})`
 
     try {
       this.onCallLog({
