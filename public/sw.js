@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v94 - Single-Entry Left/Right Call Activity Pills)
-const CACHE_NAME = 'our-universe-offline-v94'
+// Service Worker for Our Little Universe PWA (v95 - Daily Anniversary Countdown & Remove Milestones)
+const CACHE_NAME = 'our-universe-offline-v95'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-CLkoZwZv.js',
+  '/assets/index-C6UcXqWk.js',
   '/assets/vendor-react-BTlwdiQy.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-BQbTd4JI.js',
-  '/assets/partnerSync-BMQIrQng.js',
+  '/assets/partnerSync-Ig5LTv6g.js',
   '/assets/bundler-owNmmVhp.js',
   '/assets/index-CnVcA7cQ.css'
 ]

@@ -5291,19 +5291,6 @@ export default function App() {
           </button>
           <button
             type="button"
-            className={`together-seg-item ${togetherSubTab === 'dates' ? 'active' : ''}`}
-            onClick={() => {
-              triggerHaptic('light')
-              setTogetherSubTab('dates')
-            }}
-            role="tab"
-            aria-selected={togetherSubTab === 'dates'}
-          >
-            <Calendar size={15}/>
-            <span>Milestones</span>
-          </button>
-          <button
-            type="button"
             className={`together-seg-item ${togetherSubTab === 'notes' ? 'active' : ''}`}
             onClick={() => {
               triggerHaptic('light')
@@ -5462,7 +5449,7 @@ export default function App() {
   // =========================================================================
   function renderHomeTab() {
     const onThisDay = getOnThisDayMemories(memories)
-    const daysCount = calculateDaysTogether(space?.created_at || '2025-01-01')
+    const nextAnnivDays = getAnniversaryCountdown(space?.anniversary_date || '2026-10-29')
     const spotlightItem = plateItem || currentFeatured || (memories.length > 0 ? memories[0] : null)
 
     return (
@@ -5493,17 +5480,17 @@ export default function App() {
             onClick={() => {
               triggerHaptic('light')
               setActiveTab('together')
-              setTogetherSubTab('dates')
+              setTogetherSubTab('notes')
               window.scrollTo({ top: 0, behavior: 'smooth' })
             }}
-            title="Tap to view special dates and countdowns"
+            title="Daily countdown to our next special anniversary"
           >
             <div className="home-love-icon">
               <Heart size={16} fill="#fff" className="home-pulse-heart" />
             </div>
             <div>
-              <span className="home-love-number">{daysCount} Days Together</span>
-              <span className="home-love-sub">Locked in forever ♡</span>
+              <span className="home-love-number">{nextAnnivDays} Days</span>
+              <span className="home-love-sub">Until next special anniversary</span>
             </div>
           </div>
         </section>
