@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v76 - Classic WhatsApp Single, Double Grey, & Double Blue Ticks)
-const CACHE_NAME = 'our-universe-offline-v76'
+// Service Worker for Our Little Universe PWA (v77 - Cloud Chat Persistence + Sync Notification Fix)
+const CACHE_NAME = 'our-universe-offline-v77'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-DTDEruuH.js',
+  '/assets/index-DeX6cDnm.js',
   '/assets/vendor-react-BL_ssQL1.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-DosG6l4B.js',
-  '/assets/partnerSync-Ch_9nG0C.js',
+  '/assets/partnerSync-usfF_Tns.js',
   '/assets/bundler-yv0TojvJ.js',
   '/assets/index-xlM83Cis.css'
 ]

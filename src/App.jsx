@@ -727,6 +727,7 @@ export default function App() {
 
   const callManagerRef = useRef(null)
   const chatServiceRef = useRef(null)
+  const seenChatIdsRef = useRef(new Set())
 
   // Partner representation (e.g. Varsha if on 9652466818, or Rishi if on 7287868393)
   const partnerUser = useMemo(() => {
@@ -811,7 +812,10 @@ export default function App() {
       currentUser: currentUserObj,
       onPresence: (online) => setIsPartnerOnline(online),
       onMessage: (newMsg) => {
-        let isTrulyNew = false
+        const msgKey = newMsg.id || newMsg.client_id
+        const isTrulyNew = Boolean(msgKey && !seenChatIdsRef.current.has(msgKey))
+        if (msgKey) seenChatIdsRef.current.add(msgKey)
+
         setChatMessages(prev => {
           const existingIdx = prev.findIndex(m =>
             (newMsg.client_id && m.client_id === newMsg.client_id) ||
@@ -824,7 +828,6 @@ export default function App() {
             return copy
           }
 
-          isTrulyNew = true
           const updated = [...prev, newMsg].sort(
             (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0)
           )
@@ -875,19 +878,38 @@ export default function App() {
       }
     })
 
-    chatServiceRef.current.fetchMessages(40).then(msgs => {
-      if (msgs && msgs.length > 0) {
-        setChatMessages(msgs)
-        const undeliveredPartnerIds = msgs
-          .filter(m => m.sender_phone && !isPhoneMatch(m.sender_phone, currentUserObj.phone) && m.status === 'sent')
-          .map(m => m.id)
-        if (undeliveredPartnerIds.length > 0) {
-          chatServiceRef.current?.acknowledgeDelivered(undeliveredPartnerIds)
+    const syncChatCatchup = () => {
+      chatServiceRef.current?.fetchMessages(40).then(msgs => {
+        if (msgs && msgs.length > 0) {
+          msgs.forEach(m => {
+            const k = m.id || m.client_id
+            if (k) seenChatIdsRef.current.add(k)
+          })
+          setChatMessages(msgs)
+          const undeliveredPartnerIds = msgs
+            .filter(m => m.sender_phone && !isPhoneMatch(m.sender_phone, currentUserObj.phone) && m.status === 'sent')
+            .map(m => m.id)
+          if (undeliveredPartnerIds.length > 0) {
+            chatServiceRef.current?.acknowledgeDelivered(undeliveredPartnerIds)
+          }
         }
+      })
+    }
+
+    syncChatCatchup()
+
+    const handleVisibilityOrOnline = () => {
+      if (document.visibilityState === 'visible' || navigator.onLine) {
+        chatServiceRef.current?.reconnect()
+        syncChatCatchup()
       }
-    })
+    }
+    window.addEventListener('online', handleVisibilityOrOnline)
+    document.addEventListener('visibilitychange', handleVisibilityOrOnline)
 
     return () => {
+      window.removeEventListener('online', handleVisibilityOrOnline)
+      document.removeEventListener('visibilitychange', handleVisibilityOrOnline)
       callManagerRef.current?.destroy()
       chatServiceRef.current?.destroy()
     }
@@ -1924,7 +1946,7 @@ export default function App() {
 
       // Refresh memories state with newly uploaded cloud public URLs
       try {
-        const { data: refreshedMem } = await supabase.from('memories').select('*').eq('space_id', targetSpaceId).range(0, 1999)
+        const { data: refreshedMem } = await supabase.from('memories').select('*').eq('space_id', targetSpaceId).neq('media_type', 'chat_msg').range(0, 1999)
         if (refreshedMem && refreshedMem.length > 0) {
           const freshMapped = refreshedMem.map(m => ({
             ...m,
@@ -3449,7 +3471,7 @@ export default function App() {
       try {
         const [{ data: alb }, { data: mem }] = await Promise.all([
           supabase.from('albums').select('*').eq('space_id', spaceRow.id).order('created_at', { ascending: true }),
-          supabase.from('memories').select('*').eq('space_id', spaceRow.id).order('created_at', { ascending: false }).range(0, 1999)
+          supabase.from('memories').select('*').eq('space_id', spaceRow.id).neq('media_type', 'chat_msg').order('created_at', { ascending: false }).range(0, 1999)
         ])
 
         // 1. Merge and preserve albums for this space
@@ -3852,7 +3874,7 @@ export default function App() {
             { data: dates }
           ] = await Promise.all([
             supabase.from('albums').select('*').eq('space_id', foundSpace.id).order('created_at', { ascending: true }),
-            supabase.from('memories').select('*').eq('space_id', foundSpace.id).order('created_at', { ascending: false }).range(0, 1999),
+            supabase.from('memories').select('*').eq('space_id', foundSpace.id).neq('media_type', 'chat_msg').order('created_at', { ascending: false }).range(0, 1999),
             supabase.from('love_notes').select('*').eq('space_id', foundSpace.id).order('created_at', { ascending: false }),
             supabase.from('special_dates').select('*').eq('space_id', foundSpace.id).order('date', { ascending: true })
           ])

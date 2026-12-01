@@ -1,5 +1,5 @@
 // Private Chat Service for Our Little Universe
-// Instant Optimistic UI + Sub-30ms Realtime Broadcast + Persistent Supabase PostgreSQL storage
+// Instant Optimistic UI + Sub-30ms Realtime Broadcast + Persistent Supabase Storage (zero 404s)
 
 export function normalizePhone(phone) {
   if (!phone) return ''
@@ -11,6 +11,52 @@ export function isSamePhone(p1, p2) {
   const n1 = normalizePhone(p1)
   const n2 = normalizePhone(p2)
   return Boolean(n1 && n2 && n1 === n2)
+}
+
+function serializeChatRow(msg) {
+  return {
+    id: msg.id,
+    space_id: msg.space_id,
+    media_type: 'chat_msg',
+    file_name: msg.client_id || msg.id,
+    storage_path: `chat/${msg.id}`,
+    created_by: msg.sender_phone || '',
+    captured_at: (msg.created_at || new Date().toISOString()).split('T')[0],
+    created_at: msg.created_at || new Date().toISOString(),
+    title: JSON.stringify({
+      id: msg.id,
+      client_id: msg.client_id,
+      space_id: msg.space_id,
+      sender_id: msg.sender_id,
+      sender_phone: msg.sender_phone,
+      sender_name: msg.sender_name,
+      content: msg.content,
+      media_url: msg.media_url,
+      media_type: msg.media_type,
+      call_type: msg.call_type,
+      call_duration_seconds: msg.call_duration_seconds,
+      status: msg.status || 'sent',
+      reactions: msg.reactions || {},
+      created_at: msg.created_at,
+      read_at: msg.read_at || null
+    })
+  }
+}
+
+function parseChatRow(row) {
+  if (!row || row.media_type !== 'chat_msg') return null
+  try {
+    const parsed = typeof row.title === 'string' ? JSON.parse(row.title) : row.title
+    if (!parsed || typeof parsed !== 'object') return null
+    return {
+      ...parsed,
+      id: parsed.id || row.id,
+      space_id: parsed.space_id || row.space_id,
+      created_at: parsed.created_at || row.created_at
+    }
+  } catch {
+    return null
+  }
 }
 
 export class ChatService {
@@ -31,11 +77,10 @@ export class ChatService {
     this.initRealtime()
   }
 
-  // Subscribe to Realtime channel for instant broadcast + Postgres changes
+  // Subscribe to Realtime channel for instant broadcast + presence + DB changes
   initRealtime() {
     if (!this.supabase || !this.spaceId) return
 
-    // Clean up previous channel if it exists
     if (this.channel) {
       try {
         this.supabase.removeChannel(this.channel)
@@ -51,7 +96,7 @@ export class ChatService {
     })
 
     this.channel
-      // 0. Presence tracking (Instagram-style "Active now" indicator)
+      // 0. Presence tracking ("Active now" indicator)
       .on('presence', { event: 'sync' }, () => {
         try {
           const state = this.channel?.presenceState?.() || {}
@@ -64,6 +109,7 @@ export class ChatService {
       .on('broadcast', { event: 'new_message' }, (payload) => {
         const msg = payload?.payload
         if (msg && !isSamePhone(msg.sender_phone, this.currentUser?.phone)) {
+          this.appendLocalMessage({ ...msg, status: 'delivered' })
           this.onMessage({ ...msg, status: 'delivered' })
           if (msg.id) {
             this.acknowledgeDelivered([msg.id])
@@ -79,12 +125,14 @@ export class ChatService {
       .on('broadcast', { event: 'message_delivered' }, (payload) => {
         const data = payload?.payload
         if (data && !isSamePhone(data.receiver_phone, this.currentUser?.phone)) {
+          this.updateLocalMessageStatuses(data.message_ids || [], 'delivered')
           this.onDeliveryReceipt(data.message_ids || [])
         }
       })
       .on('broadcast', { event: 'message_read' }, (payload) => {
         const data = payload?.payload
         if (data && !isSamePhone(data.reader_phone, this.currentUser?.phone)) {
+          this.updateLocalMessageStatuses(data.message_ids || [], 'read')
           this.onReadReceipt(data.message_ids || [])
         }
       })
@@ -94,26 +142,31 @@ export class ChatService {
           this.onReaction(data.message_id, data.reactions)
         }
       })
-      // 2. Postgres Changes listener (sync server confirmations and offline catchup)
+      // 2. Postgres Changes listener on memories (chat_msg rows) for reliable catch-up
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
-          table: 'chat_messages',
+          table: 'memories',
           filter: `space_id=eq.${this.spaceId}`
         },
         (payload) => {
-          if (payload.eventType === 'INSERT' && payload.new) {
-            this.onMessage(payload.new)
-          } else if (payload.eventType === 'UPDATE' && payload.new) {
-            if (payload.new.reactions) {
-              this.onReaction(payload.new.id, payload.new.reactions)
+          const parsed = parseChatRow(payload.new)
+          if (!parsed) return
+          if (payload.eventType === 'INSERT') {
+            this.onMessage(parsed)
+            if (parsed.sender_phone && !isSamePhone(parsed.sender_phone, this.currentUser?.phone) && parsed.id) {
+              this.acknowledgeDelivered([parsed.id])
             }
-            if (payload.new.status === 'read') {
-              this.onReadReceipt([payload.new.id])
-            } else if (payload.new.status === 'delivered') {
-              this.onDeliveryReceipt([payload.new.id])
+          } else if (payload.eventType === 'UPDATE') {
+            if (parsed.reactions) {
+              this.onReaction(parsed.id, parsed.reactions)
+            }
+            if (parsed.status === 'read') {
+              this.onReadReceipt([parsed.id])
+            } else if (parsed.status === 'delivered') {
+              this.onDeliveryReceipt([parsed.id])
             }
           }
         }
@@ -128,10 +181,24 @@ export class ChatService {
               online_at: new Date().toISOString()
             })
           } catch {}
-        } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
+        } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           this.isSubscribed = false
         }
       })
+  }
+
+  reconnect() {
+    if (!this.isSubscribed) {
+      this.initRealtime()
+    } else {
+      try {
+        this.channel?.track?.({
+          phone: normalizePhone(this.currentUser?.phone),
+          name: this.currentUser?.name || '',
+          online_at: new Date().toISOString()
+        })
+      } catch {}
+    }
   }
 
   // Create an immediate optimistic message representation
@@ -159,9 +226,15 @@ export class ChatService {
     }
   }
 
-  // Send the optimistic message asynchronously across Realtime Broadcast and Postgres
+  // Send the optimistic message asynchronously across Realtime Broadcast and Supabase Cloud
   async sendOptimisticMessage(optimisticMsg) {
     if (!optimisticMsg) return null
+
+    if (!this.isSubscribed) {
+      this.reconnect()
+    }
+
+    const localSent = { ...optimisticMsg, status: 'sent' }
 
     // 1. Instant Realtime Broadcast to partner's screen (<30ms)
     if (this.channel) {
@@ -169,62 +242,35 @@ export class ChatService {
         this.channel.send({
           type: 'broadcast',
           event: 'new_message',
-          payload: { ...optimisticMsg, status: 'sent' }
+          payload: localSent
         })
       } catch (broadcastErr) {
         console.warn('[ChatService] Broadcast notice:', broadcastErr)
       }
     }
 
-    // Save locally immediately so it is never lost
-    const localSent = { ...optimisticMsg, status: 'sent' }
+    // 2. Save locally immediately
     this.appendLocalMessage(localSent)
 
-    // 2. Persist to Supabase PostgreSQL in background (non-blocking if table missing)
+    // 3. Persist to Supabase `memories` table (media_type = 'chat_msg') so offline devices catch up
     if (this.supabase) {
       try {
-        const { data: inserted, error: dbErr } = await this.supabase
-          .from('chat_messages')
-          .insert({
-            id: optimisticMsg.id,
-            space_id: optimisticMsg.space_id,
-            sender_id: optimisticMsg.sender_id,
-            sender_phone: optimisticMsg.sender_phone,
-            sender_name: optimisticMsg.sender_name,
-            content: optimisticMsg.content,
-            media_url: optimisticMsg.media_url,
-            media_type: optimisticMsg.media_type,
-            call_type: optimisticMsg.call_type,
-            call_duration_seconds: optimisticMsg.call_duration_seconds,
-            status: 'sent',
-            reactions: optimisticMsg.reactions || {},
-            client_id: optimisticMsg.client_id,
-            created_at: optimisticMsg.created_at
-          })
-          .select()
-          .maybeSingle()
-
-        if (!dbErr && inserted) {
-          const confirmed = { ...localSent, ...inserted, status: 'sent' }
-          this.appendLocalMessage(confirmed)
-          return confirmed
-        }
+        const row = serializeChatRow(localSent)
+        await this.supabase.from('memories').upsert(row)
       } catch (dbWarn) {
-        console.warn('[ChatService] DB persist skipped:', dbWarn?.message || dbWarn)
+        console.warn('[ChatService] DB persist notice:', dbWarn?.message || dbWarn)
       }
     }
 
     return localSent
   }
 
-  // Legacy convenience helper: creates and sends in one call
   async sendMessage({ content = '', mediaUrl = null, mediaType = 'text', callType = null, callDuration = 0 }) {
     if (!content.trim() && !mediaUrl) return null
     const opt = this.createOptimisticMessage({ content, mediaUrl, mediaType, callType, callDuration })
     return this.sendOptimisticMessage(opt)
   }
 
-  // Retry sending a previously failed message
   async retryMessage(failedMsg) {
     if (!failedMsg) return null
     return this.sendOptimisticMessage({
@@ -233,32 +279,46 @@ export class ChatService {
     })
   }
 
-  // Fetch paginated message history from Supabase with local fallback
+  // Fetch paginated message history from Supabase `memories` (chat_msg) with local merge
   async fetchMessages(limit = 40, offset = 0) {
     if (!this.spaceId) return []
 
-    // 1. Fetch from Supabase PostgreSQL
+    const localList = this.getLocalCachedMessages(150)
+
     if (this.supabase) {
       try {
         const { data, error } = await this.supabase
-          .from('chat_messages')
+          .from('memories')
           .select('*')
           .eq('space_id', this.spaceId)
+          .eq('media_type', 'chat_msg')
           .order('created_at', { ascending: false })
           .range(offset, offset + limit - 1)
 
         if (!error && Array.isArray(data)) {
-          const list = data.slice().reverse()
-          this.cacheMessagesLocally(list)
-          return list
+          const cloudMsgs = data.map(parseChatRow).filter(Boolean).reverse()
+          const mergedMap = new Map()
+          for (const m of localList) mergedMap.set(m.id || m.client_id, m)
+          for (const m of cloudMsgs) {
+            const key = m.id || m.client_id
+            const prev = mergedMap.get(key)
+            // Keep higher status (read > delivered > sent)
+            const rank = { sending: 0, sent: 1, delivered: 2, read: 3 }
+            const bestStatus = (rank[prev?.status] || 0) > (rank[m.status] || 0) ? prev.status : m.status
+            mergedMap.set(key, { ...prev, ...m, status: bestStatus || 'sent' })
+          }
+          const merged = Array.from(mergedMap.values()).sort(
+            (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0)
+          )
+          this.cacheMessagesLocally(merged)
+          return merged.slice(-limit)
         }
       } catch (err) {
         console.warn('[ChatService] fetchMessages error:', err)
       }
     }
 
-    // 2. Fallback to locally cached messages
-    return this.getLocalCachedMessages(limit)
+    return localList.slice(-limit)
   }
 
   // Acknowledge delivery when partner's logged-in device receives messages (double grey tick ✓✓)
@@ -282,15 +342,7 @@ export class ChatService {
       } catch {}
     }
 
-    if (this.supabase) {
-      try {
-        await this.supabase
-          .from('chat_messages')
-          .update({ status: 'delivered' })
-          .in('id', ids)
-          .eq('status', 'sent')
-      } catch {}
-    }
+    this.updateCloudChatStatuses(ids, 'delivered')
   }
 
   // Mark all unread messages from partner as read (double blue tick ✓✓)
@@ -299,10 +351,10 @@ export class ChatService {
     const unreadIds = messages
       .filter((m) => !isSamePhone(m.sender_phone, this.currentUser?.phone) && m.status !== 'read')
       .map((m) => m.id)
+      .filter(Boolean)
 
     if (unreadIds.length === 0) return
 
-    // 1. Broadcast read receipt to partner
     if (this.channel) {
       try {
         this.channel.send({
@@ -316,20 +368,36 @@ export class ChatService {
       } catch {}
     }
 
-    // 2. Update status in Supabase
-    if (this.supabase) {
-      try {
-        await this.supabase
-          .from('chat_messages')
-          .update({ status: 'read', read_at: new Date().toISOString() })
-          .in('id', unreadIds)
-      } catch (err) {
-        console.warn('[ChatService] markAsRead notice:', err)
-      }
-    }
+    this.updateLocalMessageStatuses(unreadIds, 'read')
+    this.updateCloudChatStatuses(unreadIds, 'read')
   }
 
-  // Send typing indicator
+  async updateCloudChatStatuses(ids, newStatus) {
+    if (!this.supabase?.from || !ids || ids.length === 0) return
+    try {
+      const { data: rows } = await this.supabase
+        .from('memories')
+        .select('*')
+        .in('id', ids)
+      if (!Array.isArray(rows)) return
+      const rank = { sending: 0, sent: 1, delivered: 2, read: 3 }
+      for (const row of rows) {
+        const parsed = parseChatRow(row)
+        if (!parsed) continue
+        if ((rank[parsed.status] || 0) >= (rank[newStatus] || 0)) continue
+        const updated = {
+          ...parsed,
+          status: newStatus,
+          ...(newStatus === 'read' ? { read_at: new Date().toISOString() } : {})
+        }
+        await this.supabase
+          .from('memories')
+          .update({ title: JSON.stringify(updated) })
+          .eq('id', row.id)
+      }
+    } catch {}
+  }
+
   sendTyping() {
     if (!this.channel) return
     try {
@@ -358,7 +426,6 @@ export class ChatService {
     }, 2800)
   }
 
-  // Toggle emoji reaction on a message
   async toggleReaction(message, emoji = '❤️') {
     if (!message || !message.id) return
     const userPhone = this.currentUser?.phone || 'me'
@@ -370,7 +437,6 @@ export class ChatService {
       currentReactions[userPhone] = emoji
     }
 
-    // 1. Broadcast reaction
     if (this.channel) {
       try {
         this.channel.send({
@@ -384,22 +450,36 @@ export class ChatService {
       } catch {}
     }
 
-    // 2. Update Supabase
-    if (this.supabase) {
+    const updatedMsg = { ...message, reactions: currentReactions }
+    this.appendLocalMessage(updatedMsg)
+
+    if (this.supabase?.from) {
       try {
         await this.supabase
-          .from('chat_messages')
-          .update({ reactions: currentReactions })
+          .from('memories')
+          .update({ title: JSON.stringify(updatedMsg) })
           .eq('id', message.id)
-      } catch (err) {
-        console.warn('[ChatService] toggleReaction notice:', err)
-      }
+      } catch {}
     }
 
     return currentReactions
   }
 
-  // Local caching utilities
+  updateLocalMessageStatuses(ids, newStatus) {
+    if (!Array.isArray(ids) || ids.length === 0) return
+    const idSet = new Set(ids)
+    const rank = { sending: 0, sent: 1, delivered: 2, read: 3 }
+    try {
+      const current = this.getLocalCachedMessages(150)
+      const next = current.map((m) =>
+        idSet.has(m.id) && (rank[newStatus] || 0) > (rank[m.status] || 0)
+          ? { ...m, status: newStatus }
+          : m
+      )
+      this.cacheMessagesLocally(next)
+    } catch {}
+  }
+
   cacheMessagesLocally(messages) {
     try {
       localStorage.setItem(`our_universe_chat_${this.spaceId}`, JSON.stringify(messages.slice(-150)))
