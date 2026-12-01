@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   Phone, PhoneOff, Mic, MicOff, Video, VideoOff,
   SwitchCamera, ShieldCheck, Heart, Sparkles, AlertCircle, LayoutGrid,
-  Volume2, VolumeX, ArrowLeft
+  Volume2, Volume1, ArrowLeft
 } from 'lucide-react'
 
 const FACE_FILTERS = [
@@ -17,7 +17,7 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
   const remoteVideoRef = useRef(null)
   const remoteAudioRef = useRef(null)
   const [videoLayout, setVideoLayout] = useState('split') // 'split' (both faces clearly visible) | 'pip'
-  const [isSpeakerOn, setIsSpeakerOn] = useState(true)
+  const [isSpeakerOn, setIsSpeakerOn] = useState(false) // Default to Earpiece on voice calls
   const [filterIndex, setFilterIndex] = useState(0)
   const [isMinimized, setIsMinimized] = useState(false)
 
@@ -36,21 +36,59 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
 
   const activeFilter = FACE_FILTERS[filterIndex] || FACE_FILTERS[0]
 
-  // Reset per-call UI state when idle
+  // Reset per-call UI state when idle or callType changes (Voice -> Earpiece default, Video -> Speaker default)
   useEffect(() => {
     if (state === 'idle') {
       setIsMinimized(false)
       setFilterIndex(0)
-      setIsSpeakerOn(true)
+      setIsSpeakerOn(false)
+    } else if (state === 'calling' || state === 'incoming') {
+      setIsSpeakerOn(callType === 'video')
     }
-  }, [state])
+  }, [state, callType])
 
-  // Sync speaker toggle to remote audio element
+  // Route audio between Earpiece (when supported via setSinkId) and Loudspeaker without muting incoming voice
   useEffect(() => {
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.muted = !isSpeakerOn
+    const audioEl = remoteAudioRef.current
+    if (!audioEl) return
+    audioEl.muted = false
+
+    const routeAudioOutput = async () => {
+      try {
+        if (typeof audioEl.setSinkId === 'function' && navigator.mediaDevices?.enumerateDevices) {
+          const devices = await navigator.mediaDevices.enumerateDevices()
+          const outputs = devices.filter((d) => d.kind === 'audiooutput')
+          if (outputs.length > 0) {
+            if (isSpeakerOn) {
+              const speakerDev =
+                outputs.find((d) => /speaker/i.test(d.label)) ||
+                outputs.find((d) => d.deviceId === 'default') ||
+                outputs[0]
+              if (speakerDev?.deviceId) {
+                await audioEl.setSinkId(speakerDev.deviceId).catch(() => {})
+                audioEl.volume = 1.0
+                return
+              }
+            } else {
+              const earpieceDev =
+                outputs.find((d) => /earpiece|receiver|handset|communications/i.test(d.label)) ||
+                outputs.find((d) => d.deviceId === 'communications') ||
+                outputs.find((d) => d.deviceId !== 'default')
+              if (earpieceDev?.deviceId) {
+                await audioEl.setSinkId(earpieceDev.deviceId).catch(() => {})
+                audioEl.volume = 0.85
+                return
+              }
+            }
+          }
+        }
+      } catch {}
+      // Graceful volume fallback when OS/browser doesn't expose separate earpiece sinkId
+      audioEl.volume = isSpeakerOn ? 1.0 : 0.35
     }
-  }, [isSpeakerOn, state])
+
+    routeAudioOutput()
+  }, [isSpeakerOn, state, remoteStream])
 
   // Attach local stream to preview video (re-runs when state transitions to 'connected')
   useEffect(() => {
@@ -64,7 +102,7 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
   useEffect(() => {
     if (remoteAudioRef.current && remoteStream) {
       remoteAudioRef.current.srcObject = remoteStream
-      remoteAudioRef.current.muted = !isSpeakerOn
+      remoteAudioRef.current.muted = false
       remoteAudioRef.current.play().catch((e) => console.warn('[CallModal] Audio autoplay notice:', e))
     }
   }, [remoteStream, state])
@@ -100,8 +138,8 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
             <button type="button" className={`call-mini-btn ${isMuted ? 'muted' : ''}`} onClick={onToggleMute} title={isMuted ? 'Unmute' : 'Mute'}>
               {isMuted ? <MicOff size={15} /> : <Mic size={15} />}
             </button>
-            <button type="button" className="call-mini-btn" onClick={() => setIsSpeakerOn(s => !s)} title={isSpeakerOn ? 'Speaker Off' : 'Speaker On'}>
-              {isSpeakerOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
+            <button type="button" className="call-mini-btn" onClick={() => setIsSpeakerOn(s => !s)} title={isSpeakerOn ? 'Speaker (tap for Earpiece)' : 'Earpiece (tap for Speaker)'}>
+              {isSpeakerOn ? <Volume2 size={15} /> : <Volume1 size={15} />}
             </button>
             <button type="button" className="call-mini-btn end" onClick={onEndCall} title="End Call">
               <PhoneOff size={15} />
@@ -310,15 +348,15 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
               <span>{isMuted ? 'Unmute' : 'Mute'}</span>
             </button>
 
-            {/* Speaker On / Off Single Toggle */}
+            {/* Earpiece / Speaker Single Toggle (Default: Earpiece for voice calls) */}
             <button
-              className={`call-ctrl-btn ${!isSpeakerOn ? 'active-mute' : ''}`}
+              className={`call-ctrl-btn ${isSpeakerOn ? 'active-filter' : ''}`}
               onClick={() => setIsSpeakerOn(s => !s)}
-              title={isSpeakerOn ? 'Speaker On (tap to turn off)' : 'Speaker Off (tap to turn on)'}
+              title={isSpeakerOn ? 'Speaker On (tap to switch to Earpiece)' : 'Earpiece Mode (tap to switch to Speaker)'}
               type="button"
             >
-              {isSpeakerOn ? <Volume2 size={20} /> : <VolumeX size={20} />}
-              <span>{isSpeakerOn ? 'Speaker' : 'Spk Off'}</span>
+              {isSpeakerOn ? <Volume2 size={20} /> : <Volume1 size={20} />}
+              <span>{isSpeakerOn ? 'Speaker' : 'Earpiece'}</span>
             </button>
 
             {/* Video Toggle (Only for video calls) */}

@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v89 - Mobile Call Speaker Toggle, Face Filters, Camera Toggle & Background Call)
-const CACHE_NAME = 'our-universe-offline-v89'
+// Service Worker for Our Little Universe PWA (v90 - Earpiece Default & Earpiece/Speaker Toggle)
+const CACHE_NAME = 'our-universe-offline-v90'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,12 +22,12 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-CgrZ9Rf0.js',
-  '/assets/vendor-react-BeV8EMLE.js',
+  '/assets/index-uE0wSXX2.js',
+  '/assets/vendor-react-D5YaJ9TX.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
-  '/assets/vendor-icons-LFc1k3_v.js',
-  '/assets/partnerSync-BBkIsp1m.js',
-  '/assets/bundler-gM5lAMND.js',
+  '/assets/vendor-icons-DJt0b2lS.js',
+  '/assets/partnerSync-r_5nY49Z.js',
+  '/assets/bundler-BeTqF_tv.js',
   '/assets/index-CJjvApRb.css'
 ]
 
