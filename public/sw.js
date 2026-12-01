@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v79 - Mobile Zero-Zoom Comfortable Chat & Call Layout)
-const CACHE_NAME = 'our-universe-offline-v79'
+// Service Worker for Our Little Universe PWA (v80 - Background Sync Poll + Notification Deep-Link to Chat)
+const CACHE_NAME = 'our-universe-offline-v80'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-DJSkhi78.js',
+  '/assets/index-CDNSF9Gy.js',
   '/assets/vendor-react-ltAUTCM8.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-BIWLZGPg.js',
-  '/assets/partnerSync-LP9ThZcj.js',
+  '/assets/partnerSync-VbPFs39Y.js',
   '/assets/bundler-CCF-oXtw.js',
   '/assets/index-UXYMQ8Za.css'
 ]
@@ -179,15 +179,18 @@ self.addEventListener('fetch', (event) => {
   )
 })
 
-// Focus or open the app when a mobile chat notification is tapped
+// Focus or open straight to Chat when a mobile chat notification is tapped
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if ('focus' in client) return client.focus()
+        if ('focus' in client) {
+          client.postMessage({ type: 'OPEN_CHAT' })
+          return client.focus()
+        }
       }
-      if (clients.openWindow) return clients.openWindow('/')
+      if (clients.openWindow) return clients.openWindow('/?tab=chat')
     })
   )
 })

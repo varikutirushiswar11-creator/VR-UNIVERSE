@@ -684,7 +684,13 @@ export default function App() {
   })
   const vaultFileInputRef = useRef(null)
   const liveSyncPeerRef = useRef(null)
-  const [activeTab, setActiveTab] = useState('home') // 'home' | 'moments' | 'albums' | 'together' | 'profile'
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const p = new URLSearchParams(window.location.search)
+      if (p.get('tab') === 'chat') return 'together'
+    } catch {}
+    return 'home'
+  }) // 'home' | 'moments' | 'albums' | 'together' | 'profile'
   const [togetherSubTab, setTogetherSubTab] = useState('chat') // 'chat' | 'dates' | 'notes'
 
   // Android & iOS Native Haptic Feedback Helper
@@ -897,38 +903,86 @@ export default function App() {
       }
     })
 
-    const syncChatCatchup = () => {
+    const syncChatCatchup = (isInitialBoot = false) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return
       chatServiceRef.current?.fetchMessages(40).then(msgs => {
-        if (msgs && msgs.length > 0) {
-          msgs.forEach(m => {
-            const k = m.id || m.client_id
-            if (k) seenChatIdsRef.current.add(k)
-          })
-          setChatMessages(msgs)
-          const undeliveredPartnerIds = msgs
-            .filter(m => m.sender_phone && !isPhoneMatch(m.sender_phone, currentUserObj.phone) && m.status === 'sent')
-            .map(m => m.id)
-          if (undeliveredPartnerIds.length > 0) {
-            chatServiceRef.current?.acknowledgeDelivered(undeliveredPartnerIds)
+        if (!msgs || msgs.length === 0) return
+
+        const newlyArrivedPartnerMsgs = []
+        msgs.forEach(m => {
+          const k = m.id || m.client_id
+          if (!k) return
+          if (!seenChatIdsRef.current.has(k)) {
+            seenChatIdsRef.current.add(k)
+            if (!isInitialBoot && m.sender_phone && !isPhoneMatch(m.sender_phone, currentUserObj.phone)) {
+              newlyArrivedPartnerMsgs.push(m)
+            }
           }
+        })
+
+        setChatMessages(msgs)
+
+        if (isInitialBoot && !activeChatOpenRef.current) {
+          const unreadCount = msgs.filter(
+            m => m.sender_phone && !isPhoneMatch(m.sender_phone, currentUserObj.phone) && m.status !== 'read'
+          ).length
+          if (unreadCount > 0) setUnreadChatCount(unreadCount)
+        }
+
+        if (newlyArrivedPartnerMsgs.length > 0) {
+          const latest = newlyArrivedPartnerMsgs[newlyArrivedPartnerMsgs.length - 1]
+          playMessageChime()
+          try { navigator.vibrate?.([40, 30, 40]) } catch {}
+          const sender = latest.sender_name || 'Your partner'
+          const preview = latest.media_type === 'image' ? 'Sent a photo 📷' : (latest.content?.slice(0, 60) || 'New message')
+          if (!activeChatOpenRef.current || document.hidden) {
+            setUnreadChatCount(prev => prev + newlyArrivedPartnerMsgs.length)
+            setIncomingChatToast({ id: latest.id || Date.now(), sender, preview })
+            if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+            toastTimerRef.current = setTimeout(() => setIncomingChatToast(null), 5000)
+            triggerMobileNotification(sender, preview)
+          }
+        }
+
+        const undeliveredPartnerIds = msgs
+          .filter(m => m.sender_phone && !isPhoneMatch(m.sender_phone, currentUserObj.phone) && m.status === 'sent')
+          .map(m => m.id)
+        if (undeliveredPartnerIds.length > 0) {
+          chatServiceRef.current?.acknowledgeDelivered(undeliveredPartnerIds)
         }
       })
     }
 
-    syncChatCatchup()
+    syncChatCatchup(true)
+
+    // Background network catch-up poll every 4s so messages & notifications arrive even if WebSocket slept
+    const bgSyncTimer = setInterval(() => {
+      syncChatCatchup(false)
+    }, 4000)
 
     const handleVisibilityOrOnline = () => {
       if (document.visibilityState === 'visible' || navigator.onLine) {
         chatServiceRef.current?.reconnect()
-        syncChatCatchup()
+        syncChatCatchup(false)
+      }
+    }
+    const handleSwMessage = (event) => {
+      if (event?.data?.type === 'OPEN_CHAT') {
+        setActiveTab('together')
+        setTogetherSubTab('chat')
+        setActiveAlbumView(null)
+        setIncomingChatToast(null)
       }
     }
     window.addEventListener('online', handleVisibilityOrOnline)
     document.addEventListener('visibilitychange', handleVisibilityOrOnline)
+    navigator.serviceWorker?.addEventListener?.('message', handleSwMessage)
 
     return () => {
+      clearInterval(bgSyncTimer)
       window.removeEventListener('online', handleVisibilityOrOnline)
       document.removeEventListener('visibilitychange', handleVisibilityOrOnline)
+      navigator.serviceWorker?.removeEventListener?.('message', handleSwMessage)
       callManagerRef.current?.destroy()
       chatServiceRef.current?.destroy()
     }
