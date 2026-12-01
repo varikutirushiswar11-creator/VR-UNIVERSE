@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v78 - Full Instagram Chat, HD Calls & In-Chat Call History)
-const CACHE_NAME = 'our-universe-offline-v78'
+// Service Worker for Our Little Universe PWA (v79 - Mobile Zero-Zoom Comfortable Chat & Call Layout)
+const CACHE_NAME = 'our-universe-offline-v79'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,13 +22,13 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-fFJnMdt_.js',
+  '/assets/index-DJSkhi78.js',
   '/assets/vendor-react-ltAUTCM8.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-BIWLZGPg.js',
-  '/assets/partnerSync-CHG3InJh.js',
+  '/assets/partnerSync-LP9ThZcj.js',
   '/assets/bundler-CCF-oXtw.js',
-  '/assets/index-CZqg35F5.css'
+  '/assets/index-UXYMQ8Za.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately
