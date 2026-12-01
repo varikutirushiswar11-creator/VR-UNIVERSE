@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v83 - Zero Outer Scroll on Together Chat)
-const CACHE_NAME = 'our-universe-offline-v83'
+// Service Worker for Our Little Universe PWA (v84 - Persistent Joined Space + Logout from Space Button)
+const CACHE_NAME = 'our-universe-offline-v84'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-CKmpTUMv.js',
+  '/assets/index-C28JzQVI.js',
   '/assets/vendor-react-ltAUTCM8.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-BIWLZGPg.js',
-  '/assets/partnerSync-BtXUpcy4.js',
+  '/assets/partnerSync-C4-0DyZf.js',
   '/assets/bundler-CCF-oXtw.js',
   '/assets/index-16uHzUMm.css'
 ]

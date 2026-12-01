@@ -544,8 +544,16 @@ export default function App() {
         const activeSaved = localStorage.getItem('our_universe_active_space')
         if (activeSaved) {
           const parsed = JSON.parse(activeSaved)
-          // Security check: Only use activeSaved if it belongs to this phone or phone is member
-          if (parsed && (parsed.owner_phone === userObj?.phone || parsed.id === `space_${canonPhone}`)) {
+          const spaceMap = JSON.parse(localStorage.getItem('our_universe_user_space') || '{}')
+          const mappedSpaceId = userObj?.id ? spaceMap[userObj.id] : null
+          // Security check: Use activeSaved if owned by this phone, joined by this phone, or mapped to this user
+          if (
+            parsed &&
+            (parsed.owner_phone === userObj?.phone ||
+              parsed.id === `space_${canonPhone}` ||
+              parsed.joined_by_phone === canonPhone ||
+              (mappedSpaceId && parsed.id === mappedSpaceId))
+          ) {
             return parsed
           }
         }
@@ -3940,15 +3948,26 @@ export default function App() {
         }
 
         if (foundSpace) {
-          // 1. Immediately persist space mapping
+          // 1. Immediately persist joined space mapping so refresh/app close never logs it out
           const userId = session?.user?.id || 'partner'
+          const canonPhone = getCanonicalPhone(session?.user?.phone || '')
+          const persistedSpace = { ...foundSpace, joined_by_phone: canonPhone }
           const spaceMap = JSON.parse(localStorage.getItem('our_universe_user_space') || '{}')
-          spaceMap[userId] = foundSpace.id
+          spaceMap[userId] = persistedSpace.id
           try {
             localStorage.setItem('our_universe_user_space', JSON.stringify(spaceMap))
-            localStorage.setItem('our_universe_active_space', JSON.stringify(foundSpace))
+            localStorage.setItem('our_universe_active_space', JSON.stringify(persistedSpace))
           } catch {}
-          setSpace(foundSpace)
+          setSpace(persistedSpace)
+
+          if (canonPhone) {
+            supabase.from('space_members').upsert({
+              space_id: persistedSpace.id,
+              user_id: userId,
+              phone: session?.user?.phone || canonPhone,
+              role: persistedSpace.owner_phone === session?.user?.phone ? 'owner' : 'member'
+            }).then(null, () => {})
+          }
 
           // 2. Fetch all albums & all memories from cloud in parallel
           const [
@@ -4068,11 +4087,13 @@ export default function App() {
     }
 
     const userId = session?.user?.id || 'partner'
-    spaceMap[userId] = spaceToJoin.id
+    const canonPhone = getCanonicalPhone(session?.user?.phone || '')
+    const persistedLocalSpace = { ...spaceToJoin, joined_by_phone: canonPhone }
+    spaceMap[userId] = persistedLocalSpace.id
     localStorage.setItem('our_universe_user_space', JSON.stringify(spaceMap))
-    localStorage.setItem('our_universe_active_space', JSON.stringify(spaceToJoin))
+    localStorage.setItem('our_universe_active_space', JSON.stringify(persistedLocalSpace))
 
-    setSpace(spaceToJoin)
+    setSpace(persistedLocalSpace)
     setMembers([
       { user_id: spaceToJoin.owner_id || 'owner', phone: spaceToJoin.owner_phone, role: 'owner', joined_at: spaceToJoin.created_at || new Date().toISOString() },
       { user_id: userId, phone: session?.user?.phone || 'partner', role: 'member', joined_at: new Date().toISOString() }
@@ -4082,6 +4103,31 @@ export default function App() {
     setActiveAlbumView(null)
     setActiveTab('albums')
     setNotice(`Joined your partner's universe! (Code: ${cleanCode}) ♡`)
+  }
+
+  async function leaveSpace() {
+    const userId = session?.user?.id
+    const canonPhone = getCanonicalPhone(session?.user?.phone || '')
+    try {
+      localStorage.removeItem('our_universe_active_space')
+      if (userId) {
+        const spaceMap = JSON.parse(localStorage.getItem('our_universe_user_space') || '{}')
+        delete spaceMap[userId]
+        localStorage.setItem('our_universe_user_space', JSON.stringify(spaceMap))
+      }
+    } catch {}
+
+    if (configured && supabase && space?.id && canonPhone && space.owner_phone !== session?.user?.phone) {
+      try {
+        await supabase.from('space_members').delete().eq('space_id', space.id).eq('phone', session?.user?.phone || canonPhone)
+      } catch {}
+    }
+
+    setShowInvite(false)
+    setActiveAlbumView(null)
+    setMemories([])
+    setSpace(null)
+    setNotice('Logged out from space. You can join another space with an invite code anytime.')
   }
 
   async function addAlbum(e) {
@@ -5974,6 +6020,15 @@ export default function App() {
             >
               <RefreshCw size={11}/> Revoke & Refresh
             </button>
+            <button
+              type="button"
+              className="outline-btn compact"
+              onClick={leaveSpace}
+              title="Logout from this space"
+              style={{ fontSize: '11px', padding: '3px 8px', borderColor: 'rgba(255,255,255,0.18)', color: 'rgba(255,255,255,0.75)' }}
+            >
+              <LogOut size={11}/> Logout from Space
+            </button>
           </div>
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
             <button
@@ -6929,6 +6984,14 @@ export default function App() {
                 }}
               >
                 <Users size={15}/> Join partner's universe with code
+              </button>
+              <button
+                type="button"
+                className="text-btn"
+                onClick={leaveSpace}
+                style={{ marginTop: '10px', width: '100%', justifyContent: 'center', fontSize: '12px', color: 'rgba(255, 139, 168, 0.85)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
+                <LogOut size={13}/> Logout from this space
               </button>
             </div>
           </Modal>
