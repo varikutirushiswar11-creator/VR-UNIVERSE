@@ -5008,7 +5008,7 @@ export default function App() {
         )}
       </header>
 
-      <main className="main-content">
+      <main className={`main-content ${((activeTab === 'together' && togetherSubTab === 'chat') || activeTab === 'chat') ? 'chat-screen-active' : ''}`}>
         {/* Cloud Sync Progress Banner */}
         {cloudSyncProgress?.active && (
           <div style={{
@@ -5111,10 +5111,12 @@ export default function App() {
 
         <input ref={fileRef} type="file" accept="image/*,video/*" multiple hidden onChange={uploadFiles}/>
 
-        <footer className="footer" style={{ maxWidth: '900px', margin: '0 auto', padding: '25px 16px' }}>
-          <span>VR ♡ Our Private Universe <Heart size={12} fill="currentColor"/></span>
-          <span><ShieldCheck size={12}/> Locked with love · Shared between two accounts</span>
-        </footer>
+        {!((activeTab === 'together' && togetherSubTab === 'chat') || activeTab === 'chat') && (
+          <footer className="footer" style={{ maxWidth: '900px', margin: '0 auto', padding: '25px 16px' }}>
+            <span>VR ♡ Our Private Universe <Heart size={12} fill="currentColor"/></span>
+            <span><ShieldCheck size={12}/> Locked with love · Shared between two accounts</span>
+          </footer>
+        )}
       </main>
 
       {/* Fullscreen Cinema Player Modal & Dedicated Photo Lightbox */}

@@ -5148,20 +5148,40 @@ html, body {
 
   .together-segmented-control {
     margin-bottom: 8px !important;
+    flex-shrink: 0;
   }
 
-  .chat-view-container {
-    height: calc(100dvh - 208px);
-    max-height: calc(100dvh - 208px);
+  .main-content.chat-screen-active {
+    height: calc(100dvh - 58px);
+    padding-top: 6px !important;
+    padding-bottom: 78px !important;
+    overflow: hidden !important;
+    display: flex;
+    flex-direction: column;
+  }
+
+  body.keyboard-open .main-content.chat-screen-active {
+    padding-bottom: 8px !important;
+  }
+
+  .main-content.chat-screen-active .together-page-container {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .main-content.chat-screen-active .chat-view-container {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+    max-height: none;
+    width: 100%;
     border-radius: 22px;
     border: 1px solid rgba(255, 139, 168, 0.16);
     background: linear-gradient(180deg, rgba(22, 16, 34, 0.88) 0%, rgba(13, 9, 22, 0.94) 100%);
     box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
-  }
-
-  body.keyboard-open .chat-view-container {
-    height: calc(100dvh - 110px);
-    max-height: calc(100dvh - 110px);
   }
 
   .chat-input-container {
