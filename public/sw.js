@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v81 - 12h Time, Non-Scrolling Chat, Blue Tick & Notif Banner)
-const CACHE_NAME = 'our-universe-offline-v81'
+// Service Worker for Our Little Universe PWA (v82 - Exact Mobile Screen Fit Chat Block)
+const CACHE_NAME = 'our-universe-offline-v82'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,13 +22,13 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-Do6XTnZd.js',
+  '/assets/index-LdccYUy6.js',
   '/assets/vendor-react-ltAUTCM8.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-BIWLZGPg.js',
-  '/assets/partnerSync-QnBIArf-.js',
+  '/assets/partnerSync-H4daopve.js',
   '/assets/bundler-CCF-oXtw.js',
-  '/assets/index-Cq4VOchH.css'
+  '/assets/index-DLyvNdz5.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately
