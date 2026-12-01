@@ -1250,44 +1250,133 @@ export default function App() {
   const [activeCommentMediaId, setActiveCommentMediaId] = useState(null)
   const [newCommentText, setNewCommentText] = useState('')
 
-  // Android Hardware/Gesture Back-Button Support (popstate)
-  useEffect(() => {
-    const handlePopState = () => {
-      if (showPhotoViewer) {
-        setShowPhotoViewer(false)
-        return
-      }
-      if (showPlayer) {
-        setShowPlayer(false)
-        return
-      }
-      if (showSlideshow) {
-        setShowSlideshow(false)
-        return
-      }
-      if (showNewAlbum || showTheme || showInvite || showJoin || showSetDateModal || showConfirmDelete || showStorageModal || showNotificationsModal || mobileMenu) {
-        setShowNewAlbum(false)
-        setShowTheme(false)
-        setShowInvite(false)
-        setShowJoin(false)
-        setShowSetDateModal(false)
-        setShowConfirmDelete(false)
-        setShowStorageModal(false)
-        setShowNotificationsModal(false)
-        setMobileMenu(false)
-        return
-      }
-      if (activeAlbumView) {
-        setActiveAlbumView(null)
-        return
-      }
-      if (activeTab !== 'home') {
+  const isPopStateNavRef = useRef(false)
+  const tabHistoryRef = useRef(['home'])
+  const swipeBackStartRef = useRef(null)
+
+  function performBackNavigation() {
+    if (showPhotoViewer) {
+      setShowPhotoViewer(false)
+      return true
+    }
+    if (showPlayer) {
+      setShowPlayer(false)
+      return true
+    }
+    if (showSlideshow) {
+      setShowSlideshow(false)
+      return true
+    }
+    if (showNewAlbum || showTheme || showInvite || showJoin || showSetDateModal || showConfirmDelete || showStorageModal || showNotificationsModal || mobileMenu) {
+      setShowNewAlbum(false)
+      setShowTheme(false)
+      setShowInvite(false)
+      setShowJoin(false)
+      setShowSetDateModal(false)
+      setShowConfirmDelete(false)
+      setShowStorageModal(false)
+      setShowNotificationsModal(false)
+      setMobileMenu(false)
+      return true
+    }
+    if (isSelectMode) {
+      setIsSelectMode(false)
+      setSelectedMemoryIds(new Set())
+      return true
+    }
+    if (activeAlbumView) {
+      setActiveAlbumView(null)
+      return true
+    }
+    if (activeTab !== 'home') {
+      const stack = tabHistoryRef.current
+      if (stack.length > 1) {
+        stack.pop()
+        const prevTab = stack[stack.length - 1] || 'home'
+        setActiveTab(prevTab)
+      } else {
         setActiveTab('home')
       }
+      return true
+    }
+    return false
+  }
+
+  // Track tab history & push browser history state so OS swipe-back stays inside the app
+  useEffect(() => {
+    const stack = tabHistoryRef.current
+    if (stack[stack.length - 1] !== activeTab) {
+      stack.push(activeTab)
+      if (stack.length > 15) stack.shift()
+    }
+  }, [activeTab])
+
+  useEffect(() => {
+    const hasSubView = Boolean(
+      showPhotoViewer || showPlayer || showSlideshow ||
+      showNewAlbum || showTheme || showInvite || showJoin ||
+      showSetDateModal || showConfirmDelete || showStorageModal ||
+      showNotificationsModal || mobileMenu || activeAlbumView || activeTab !== 'home'
+    )
+    if (hasSubView && !isPopStateNavRef.current) {
+      try {
+        window.history.pushState({ universeNav: true }, '')
+      } catch {}
+    }
+    isPopStateNavRef.current = false
+  }, [showPhotoViewer, showPlayer, showSlideshow, showNewAlbum, showTheme, showInvite, showJoin, showSetDateModal, showConfirmDelete, showStorageModal, showNotificationsModal, mobileMenu, activeAlbumView, activeTab])
+
+  // Phone Hardware/OS Back-Gesture Support (popstate)
+  useEffect(() => {
+    const handlePopState = () => {
+      isPopStateNavRef.current = true
+      performBackNavigation()
     }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
-  }, [showPhotoViewer, showPlayer, showSlideshow, showNewAlbum, showTheme, showInvite, showJoin, showSetDateModal, showConfirmDelete, showStorageModal, showNotificationsModal, mobileMenu, activeAlbumView, activeTab])
+  }, [showPhotoViewer, showPlayer, showSlideshow, showNewAlbum, showTheme, showInvite, showJoin, showSetDateModal, showConfirmDelete, showStorageModal, showNotificationsModal, mobileMenu, isSelectMode, activeAlbumView, activeTab])
+
+  // Finger Swipe-Right Anywhere on Screen to Navigate Back (no separate Back button needed)
+  useEffect(() => {
+    const onTouchStart = (e) => {
+      if (e.touches?.length !== 1) {
+        swipeBackStartRef.current = null
+        return
+      }
+      // Don't hijack swipe when zoomed inside photo viewer or touching an input/range slider
+      const tag = e.target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || (showPhotoViewer && photoZoom > 1)) {
+        swipeBackStartRef.current = null
+        return
+      }
+      const t = e.touches[0]
+      swipeBackStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() }
+    }
+
+    const onTouchEnd = (e) => {
+      const start = swipeBackStartRef.current
+      swipeBackStartRef.current = null
+      if (!start || !e.changedTouches?.[0]) return
+      const t = e.changedTouches[0]
+      const dx = t.clientX - start.x
+      const dy = t.clientY - start.y
+      const elapsed = Date.now() - start.time
+
+      // Fast horizontal swipe right (>75px, mostly horizontal, started from left 65% of screen)
+      if (elapsed < 600 && dx > 75 && Math.abs(dx) > Math.abs(dy) * 1.5 && start.x < window.innerWidth * 0.65) {
+        if (performBackNavigation()) {
+          triggerHaptic('light')
+        }
+      }
+    }
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true })
+    window.addEventListener('touchend', onTouchEnd, { passive: true })
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart)
+      window.removeEventListener('touchend', onTouchEnd)
+    }
+  }, [showPhotoViewer, photoZoom, showPlayer, showSlideshow, showNewAlbum, showTheme, showInvite, showJoin, showSetDateModal, showConfirmDelete, showStorageModal, showNotificationsModal, mobileMenu, isSelectMode, activeAlbumView, activeTab])
 
   function handleToggleReaction(mediaId, emoji) {
     if (!mediaId) return
