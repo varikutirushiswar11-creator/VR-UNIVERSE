@@ -3869,10 +3869,63 @@
   overflow: hidden;
 }
 
+.call-video-grid.layout-split {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  padding-bottom: 108px;
+  background: #0b0612;
+}
+
+.call-video-grid.layout-split .call-remote-video-wrapper,
+.call-video-grid.layout-split .call-local-split-wrapper {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #140b20;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.call-pane-label {
+  position: absolute;
+  bottom: 10px;
+  left: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  z-index: 4;
+}
+
+.call-layout-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .call-remote-video {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center 22%;
 }
 
 .call-video-placeholder {
@@ -3906,6 +3959,11 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center 22%;
+}
+
+.call-local-video.mirrored {
+  transform: scaleX(-1);
 }
 
 .call-local-video.hidden {

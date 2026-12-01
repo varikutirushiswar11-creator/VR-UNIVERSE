@@ -316,11 +316,12 @@ export class CallManager {
         })
       }
 
-      // 4. Create offer
-      const offer = await this.peerConnection.createOffer({
+      // 4. Create HD-tuned offer
+      const rawOffer = await this.peerConnection.createOffer({
         offerToReceiveAudio: true,
         offerToReceiveVideo: callType === 'video'
       })
+      const offer = this.enhanceSdpQuality(rawOffer)
       await this.peerConnection.setLocalDescription(offer)
 
       // 5. Send offer signal to partner
@@ -416,8 +417,9 @@ export class CallManager {
         await this.drainPendingIceCandidates()
       }
 
-      // 5. Create answer
-      const answer = await this.peerConnection.createAnswer()
+      // 5. Create HD-tuned answer
+      const rawAnswer = await this.peerConnection.createAnswer()
+      const answer = this.enhanceSdpQuality(rawAnswer)
       await this.peerConnection.setLocalDescription(answer)
 
       // 6. Send answer back to caller
@@ -577,6 +579,33 @@ export class CallManager {
     }
   }
 
+  // Enhance Opus voice clarity & packet-loss resilience in SDP
+  enhanceSdpQuality(desc) {
+    if (!desc?.sdp) return desc
+    try {
+      let sdp = desc.sdp
+      const opusMatch = sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i)
+      if (opusMatch) {
+        const pt = opusMatch[1]
+        const fmtpRegex = new RegExp(`a=fmtp:${pt} ([^\\r\\n]+)`, 'i')
+        if (fmtpRegex.test(sdp)) {
+          sdp = sdp.replace(
+            fmtpRegex,
+            `a=fmtp:${pt} minptime=10;useinbandfec=1;usedtx=0;maxaveragebitrate=64000;maxplaybackrate=48000`
+          )
+        } else {
+          sdp = sdp.replace(
+            new RegExp(`(a=rtpmap:${pt} opus\\/48000\\/2\\r?\\n)`, 'i'),
+            `$1a=fmtp:${pt} minptime=10;useinbandfec=1;usedtx=0;maxaveragebitrate=64000;maxplaybackrate=48000\r\n`
+          )
+        }
+      }
+      return { type: desc.type, sdp }
+    } catch {
+      return desc
+    }
+  }
+
   // Boost Opus voice bitrate & HD 720p video framerate stability
   async tuneMediaQuality() {
     if (!this.peerConnection?.getSenders) return
@@ -589,7 +618,7 @@ export class CallManager {
           params.encodings = [{}]
         }
         if (sender.track.kind === 'video') {
-          params.encodings[0].maxBitrate = 1500000 // 1.5 Mbps crisp 720p30
+          params.encodings[0].maxBitrate = 2000000 // 2.0 Mbps crisp 720p30
           params.degradationPreference = 'maintain-framerate'
         } else if (sender.track.kind === 'audio') {
           params.encodings[0].maxBitrate = 64000 // 64 kbps HD Opus voice
@@ -605,9 +634,7 @@ export class CallManager {
     const audioConstraints = {
       echoCancellation: true,
       noiseSuppression: true,
-      autoGainControl: true,
-      sampleRate: 48000,
-      channelCount: 1
+      autoGainControl: true
     }
 
     const videoConstraints = isVideo

@@ -1,13 +1,14 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   Phone, PhoneOff, Mic, MicOff, Video, VideoOff,
-  SwitchCamera, ShieldCheck, Heart, Sparkles, AlertCircle
+  SwitchCamera, ShieldCheck, Heart, Sparkles, AlertCircle, LayoutGrid
 } from 'lucide-react'
 
 export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMute, onToggleCamera, onFlipCamera }) {
   const localVideoRef = useRef(null)
   const remoteVideoRef = useRef(null)
   const remoteAudioRef = useRef(null)
+  const [videoLayout, setVideoLayout] = useState('split') // 'split' (both faces clearly visible) | 'pip'
 
   const {
     callState: state,
@@ -17,32 +18,34 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
     remoteStream,
     isMuted,
     isCameraOff,
+    facingMode,
     durationText,
     message
   } = callState
 
-  // Attach local stream to preview video
+  // Attach local stream to preview video (re-runs when state transitions to 'connected')
   useEffect(() => {
     if (localVideoRef.current && localStream) {
       localVideoRef.current.srcObject = localStream
+      localVideoRef.current.play().catch(() => {})
     }
-  }, [localStream, isCameraOff])
+  }, [localStream, isCameraOff, state, videoLayout])
 
-  // Attach remote stream to audio playback (Essential for voice calls and video calls)
+  // Attach remote stream to audio playback (Single clean audio output to prevent echo)
   useEffect(() => {
     if (remoteAudioRef.current && remoteStream) {
       remoteAudioRef.current.srcObject = remoteStream
       remoteAudioRef.current.play().catch((e) => console.warn('[CallModal] Audio autoplay notice:', e))
     }
-  }, [remoteStream])
+  }, [remoteStream, state])
 
-  // Attach remote stream to video element
+  // Attach remote stream to video element (re-runs when state transitions to 'connected')
   useEffect(() => {
     if (remoteVideoRef.current && remoteStream) {
       remoteVideoRef.current.srcObject = remoteStream
       remoteVideoRef.current.play().catch((e) => console.warn('[CallModal] Video autoplay notice:', e))
     }
-  }, [remoteStream])
+  }, [remoteStream, state, videoLayout])
 
   if (state === 'idle') return null
 
@@ -141,13 +144,14 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
         <div className="call-active-container">
           {/* Video Streams Container */}
           {isVideo ? (
-            <div className="call-video-grid">
-              {/* Fullscreen Remote Video */}
+            <div className={`call-video-grid ${videoLayout === 'split' ? 'layout-split' : 'layout-pip'}`}>
+              {/* Partner Video */}
               <div className="call-remote-video-wrapper">
                 <video
                   ref={remoteVideoRef}
                   autoPlay
                   playsInline
+                  muted
                   className="call-remote-video"
                 />
                 {!remoteStream && (
@@ -156,22 +160,24 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
                     <span>Waiting for partner's video...</span>
                   </div>
                 )}
+                <span className="call-pane-label">{partnerName}</span>
               </div>
 
-              {/* Floating Picture-in-Picture Local Video */}
-              <div className="call-local-pip-wrapper">
+              {/* Local Video (Split pane or Floating PiP) */}
+              <div className={videoLayout === 'split' ? 'call-local-split-wrapper' : 'call-local-pip-wrapper'}>
                 <video
                   ref={localVideoRef}
                   autoPlay
                   playsInline
                   muted
-                  className={`call-local-video ${isCameraOff ? 'hidden' : ''}`}
+                  className={`call-local-video ${facingMode === 'user' ? 'mirrored' : ''} ${isCameraOff ? 'hidden' : ''}`}
                 />
                 {isCameraOff && (
                   <div className="call-pip-placeholder">
-                    <VideoOff size={20} color="#ff8ba8" />
+                    <VideoOff size={24} color="#ff8ba8" />
                   </div>
                 )}
+                {videoLayout === 'split' && <span className="call-pane-label">You</span>}
               </div>
             </div>
           ) : (
@@ -191,13 +197,24 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
           )}
 
           {/* Call Header Overlay */}
-          <div className="call-header-overlay">
+          <div className="call-header-overlay" style={{ right: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div className="call-header-partner">
               <h3>{partnerName}</h3>
               <span className="call-timer-pill">
                 {state === 'reconnecting' ? 'Reconnecting...' : durationText}
               </span>
             </div>
+            {isVideo && (
+              <button
+                type="button"
+                className="call-layout-toggle-btn"
+                onClick={() => setVideoLayout(v => v === 'split' ? 'pip' : 'split')}
+                title="Switch Split View / PiP"
+              >
+                <LayoutGrid size={15} />
+                <span>{videoLayout === 'split' ? 'Full' : 'Split'}</span>
+              </button>
+            )}
           </div>
 
           {/* Reconnecting Alert Banner */}

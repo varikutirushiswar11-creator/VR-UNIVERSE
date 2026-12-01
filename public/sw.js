@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v85 - Silent Background Cloud Sync)
-const CACHE_NAME = 'our-universe-offline-v85'
+// Service Worker for Our Little Universe PWA (v86 - HD Call Audio/Video + Dual-Face Split View)
+const CACHE_NAME = 'our-universe-offline-v86'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,13 +22,13 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-CHtbOGaD.js',
-  '/assets/vendor-react-ltAUTCM8.js',
+  '/assets/index-B-dTqO3g.js',
+  '/assets/vendor-react-Cgf5Gbw6.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
-  '/assets/vendor-icons-BIWLZGPg.js',
-  '/assets/partnerSync-Dd-daMsC.js',
-  '/assets/bundler-CCF-oXtw.js',
-  '/assets/index-16uHzUMm.css'
+  '/assets/vendor-icons-D8g0BQx3.js',
+  '/assets/partnerSync-yQgyQlWx.js',
+  '/assets/bundler-nfQ_18QE.js',
+  '/assets/index-EFhAP_UK.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately
