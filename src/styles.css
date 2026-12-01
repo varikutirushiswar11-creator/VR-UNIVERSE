@@ -5286,14 +5286,96 @@ html, body {
   }
 
   .call-controls-bar {
-    gap: 14px !important;
-    padding: 16px 20px calc(20px + env(safe-area-inset-bottom, 0px)) !important;
+    width: calc(100vw - 20px);
+    max-width: 440px;
+    justify-content: space-around;
+    gap: 6px !important;
+    padding: 12px 10px calc(16px + env(safe-area-inset-bottom, 0px)) !important;
+    bottom: 14px !important;
   }
 
   .call-controls-bar button {
-    min-width: 54px;
-    min-height: 54px;
+    min-width: 48px;
+    min-height: 48px;
+    font-size: 10px;
   }
+}
+
+.call-ctrl-btn.active-filter {
+  background: rgba(255, 139, 168, 0.28);
+  border-color: rgba(255, 139, 168, 0.65);
+  color: #ffb3c6;
+}
+
+/* Floating Background Call Pill */
+.call-mini-pill {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(390px, calc(100vw - 24px));
+  background: rgba(24, 15, 36, 0.96);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(168, 240, 190, 0.45);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75);
+  border-radius: 999px;
+  padding: 8px 12px 8px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  z-index: 1400;
+  cursor: pointer;
+}
+.call-mini-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.call-mini-left strong {
+  display: block;
+  font-size: 13px;
+  color: #fff;
+}
+.call-mini-left small {
+  display: block;
+  font-size: 11px;
+  color: #a8f0be;
+}
+.call-mini-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 8px #22c55e;
+  flex-shrink: 0;
+}
+.call-mini-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.call-mini-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.call-mini-btn.muted {
+  background: rgba(255, 139, 168, 0.25);
+  color: #ff8ba8;
+}
+.call-mini-btn.end {
+  background: #ef4444;
+  border-color: #ef4444;
+  color: #fff;
 }
 
 

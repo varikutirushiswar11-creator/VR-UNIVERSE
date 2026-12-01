@@ -1,14 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   Phone, PhoneOff, Mic, MicOff, Video, VideoOff,
-  SwitchCamera, ShieldCheck, Heart, Sparkles, AlertCircle, LayoutGrid
+  SwitchCamera, ShieldCheck, Heart, Sparkles, AlertCircle, LayoutGrid,
+  Volume2, VolumeX, ArrowLeft
 } from 'lucide-react'
+
+const FACE_FILTERS = [
+  { id: 'none', label: 'Normal', css: 'none' },
+  { id: 'warm', label: 'Warm Glow', css: 'brightness(1.08) contrast(1.04) saturate(1.18) sepia(0.14)' },
+  { id: 'rose', label: 'Rosy', css: 'brightness(1.1) contrast(1.03) saturate(1.22) hue-rotate(-8deg)' },
+  { id: 'bw', label: 'B&W', css: 'grayscale(1) contrast(1.15) brightness(1.05)' }
+]
 
 export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMute, onToggleCamera, onFlipCamera }) {
   const localVideoRef = useRef(null)
   const remoteVideoRef = useRef(null)
   const remoteAudioRef = useRef(null)
   const [videoLayout, setVideoLayout] = useState('split') // 'split' (both faces clearly visible) | 'pip'
+  const [isSpeakerOn, setIsSpeakerOn] = useState(true)
+  const [filterIndex, setFilterIndex] = useState(0)
+  const [isMinimized, setIsMinimized] = useState(false)
 
   const {
     callState: state,
@@ -23,18 +34,37 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
     message
   } = callState
 
+  const activeFilter = FACE_FILTERS[filterIndex] || FACE_FILTERS[0]
+
+  // Reset per-call UI state when idle
+  useEffect(() => {
+    if (state === 'idle') {
+      setIsMinimized(false)
+      setFilterIndex(0)
+      setIsSpeakerOn(true)
+    }
+  }, [state])
+
+  // Sync speaker toggle to remote audio element
+  useEffect(() => {
+    if (remoteAudioRef.current) {
+      remoteAudioRef.current.muted = !isSpeakerOn
+    }
+  }, [isSpeakerOn, state])
+
   // Attach local stream to preview video (re-runs when state transitions to 'connected')
   useEffect(() => {
     if (localVideoRef.current && localStream) {
       localVideoRef.current.srcObject = localStream
       localVideoRef.current.play().catch(() => {})
     }
-  }, [localStream, isCameraOff, state, videoLayout])
+  }, [localStream, isCameraOff, state, videoLayout, isMinimized])
 
   // Attach remote stream to audio playback (Single clean audio output to prevent echo)
   useEffect(() => {
     if (remoteAudioRef.current && remoteStream) {
       remoteAudioRef.current.srcObject = remoteStream
+      remoteAudioRef.current.muted = !isSpeakerOn
       remoteAudioRef.current.play().catch((e) => console.warn('[CallModal] Audio autoplay notice:', e))
     }
   }, [remoteStream, state])
@@ -45,13 +75,42 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
       remoteVideoRef.current.srcObject = remoteStream
       remoteVideoRef.current.play().catch((e) => console.warn('[CallModal] Video autoplay notice:', e))
     }
-  }, [remoteStream, state, videoLayout])
+  }, [remoteStream, state, videoLayout, isMinimized])
 
   if (state === 'idle') return null
 
   const partnerName = partner?.name || 'My Love'
   const partnerPhone = partner?.phone || ''
   const isVideo = callType === 'video'
+
+  // Background Minimized Floating Call Pill (Call keeps running in background!)
+  if (isMinimized && (state === 'connected' || state === 'reconnecting' || state === 'calling' || state === 'ringing' || state === 'connecting')) {
+    return (
+      <>
+        <audio ref={remoteAudioRef} autoPlay playsInline />
+        <div className="call-mini-pill" onClick={() => setIsMinimized(false)} role="button" tabIndex={0}>
+          <div className="call-mini-left">
+            <span className="call-mini-dot" />
+            <div>
+              <strong>{partnerName}</strong>
+              <small>{state === 'connected' ? `${isVideo ? 'Video' : 'Voice'} · ${durationText}` : 'Calling...'}</small>
+            </div>
+          </div>
+          <div className="call-mini-actions" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className={`call-mini-btn ${isMuted ? 'muted' : ''}`} onClick={onToggleMute} title={isMuted ? 'Unmute' : 'Mute'}>
+              {isMuted ? <MicOff size={15} /> : <Mic size={15} />}
+            </button>
+            <button type="button" className="call-mini-btn" onClick={() => setIsSpeakerOn(s => !s)} title={isSpeakerOn ? 'Speaker Off' : 'Speaker On'}>
+              {isSpeakerOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
+            </button>
+            <button type="button" className="call-mini-btn end" onClick={onEndCall} title="End Call">
+              <PhoneOff size={15} />
+            </button>
+          </div>
+        </div>
+      </>
+    )
+  }
 
   return (
     <div className="call-overlay-backdrop">
@@ -163,13 +222,14 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
                 <span className="call-pane-label">{partnerName}</span>
               </div>
 
-              {/* Local Video (Split pane or Floating PiP) */}
+              {/* Local Video (Split pane or Floating PiP with live face filter) */}
               <div className={videoLayout === 'split' ? 'call-local-split-wrapper' : 'call-local-pip-wrapper'}>
                 <video
                   ref={localVideoRef}
                   autoPlay
                   playsInline
                   muted
+                  style={{ filter: activeFilter.css }}
                   className={`call-local-video ${facingMode === 'user' ? 'mirrored' : ''} ${isCameraOff ? 'hidden' : ''}`}
                 />
                 {isCameraOff && (
@@ -196,13 +256,25 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
             </div>
           )}
 
-          {/* Call Header Overlay */}
-          <div className="call-header-overlay" style={{ right: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div className="call-header-partner">
-              <h3>{partnerName}</h3>
-              <span className="call-timer-pill">
-                {state === 'reconnecting' ? 'Reconnecting...' : durationText}
-              </span>
+          {/* Call Header Overlay with Back (Background Call) & Layout Toggle */}
+          <div className="call-header-overlay" style={{ right: '16px', left: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <button
+                type="button"
+                className="call-layout-toggle-btn"
+                onClick={() => setIsMinimized(true)}
+                title="Back to app (keep call running in background)"
+                style={{ padding: '8px 11px' }}
+              >
+                <ArrowLeft size={16} />
+                <span>Back</span>
+              </button>
+              <div className="call-header-partner">
+                <h3>{partnerName}</h3>
+                <span className="call-timer-pill">
+                  {state === 'reconnecting' ? 'Reconnecting...' : durationText}
+                </span>
+              </div>
             </div>
             {isVideo && (
               <button
@@ -227,15 +299,26 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
 
           {/* Call Controls Bar */}
           <div className="call-controls-bar">
-            {/* Mute Button */}
+            {/* Mute Toggle */}
             <button
               className={`call-ctrl-btn ${isMuted ? 'active-mute' : ''}`}
               onClick={onToggleMute}
               title={isMuted ? 'Unmute' : 'Mute'}
               type="button"
             >
-              {isMuted ? <MicOff size={22} /> : <Mic size={22} />}
+              {isMuted ? <MicOff size={20} /> : <Mic size={20} />}
               <span>{isMuted ? 'Unmute' : 'Mute'}</span>
+            </button>
+
+            {/* Speaker On / Off Single Toggle */}
+            <button
+              className={`call-ctrl-btn ${!isSpeakerOn ? 'active-mute' : ''}`}
+              onClick={() => setIsSpeakerOn(s => !s)}
+              title={isSpeakerOn ? 'Speaker On (tap to turn off)' : 'Speaker Off (tap to turn on)'}
+              type="button"
+            >
+              {isSpeakerOn ? <Volume2 size={20} /> : <VolumeX size={20} />}
+              <span>{isSpeakerOn ? 'Speaker' : 'Spk Off'}</span>
             </button>
 
             {/* Video Toggle (Only for video calls) */}
@@ -246,21 +329,34 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
                 title={isCameraOff ? 'Turn Camera On' : 'Turn Camera Off'}
                 type="button"
               >
-                {isCameraOff ? <VideoOff size={22} /> : <Video size={22} />}
-                <span>{isCameraOff ? 'Camera On' : 'Camera Off'}</span>
+                {isCameraOff ? <VideoOff size={20} /> : <Video size={20} />}
+                <span>{isCameraOff ? 'Cam On' : 'Cam Off'}</span>
               </button>
             )}
 
-            {/* Flip Camera (Only for video calls) */}
+            {/* 3 Face Filters Single Toggle (Only for video calls) */}
+            {isVideo && (
+              <button
+                className={`call-ctrl-btn ${filterIndex > 0 ? 'active-filter' : ''}`}
+                onClick={() => setFilterIndex(i => (i + 1) % FACE_FILTERS.length)}
+                title="Cycle Face Filters (Normal / Warm Glow / Rosy / B&W)"
+                type="button"
+              >
+                <Sparkles size={20} />
+                <span>{activeFilter.label}</span>
+              </button>
+            )}
+
+            {/* Front / Back Camera Single Toggle (Only for video calls) */}
             {isVideo && (
               <button
                 className="call-ctrl-btn"
                 onClick={onFlipCamera}
-                title="Flip Camera"
+                title="Switch Front / Back Camera"
                 type="button"
               >
-                <SwitchCamera size={22} />
-                <span>Flip</span>
+                <SwitchCamera size={20} />
+                <span>{facingMode === 'environment' ? 'Back' : 'Front'}</span>
               </button>
             )}
 
@@ -271,7 +367,7 @@ export function CallModal({ callState, onAccept, onReject, onEndCall, onToggleMu
               title="End Call"
               type="button"
             >
-              <PhoneOff size={26} />
+              <PhoneOff size={24} />
               <span>End</span>
             </button>
           </div>

@@ -680,36 +680,38 @@ export class CallManager {
     return false
   }
 
-  // Flip Camera (Front / Back on mobile)
+  // Flip Camera (Front / Back on mobile — stop old track first so Android hardware releases camera)
   async flipCamera() {
     if (this.callType !== 'video' || !this.localStream) return
     this.facingMode = this.facingMode === 'user' ? 'environment' : 'user'
 
     try {
+      const oldVideoTrack = this.localStream.getVideoTracks()[0]
+      if (oldVideoTrack) {
+        this.localStream.removeTrack(oldVideoTrack)
+        oldVideoTrack.stop()
+      }
+
       const newStream = await navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode: this.facingMode,
+          facingMode: { ideal: this.facingMode },
           width: { ideal: 1280 },
           height: { ideal: 720 }
         }
       })
 
       const newVideoTrack = newStream.getVideoTracks()[0]
-      const oldVideoTrack = this.localStream.getVideoTracks()[0]
 
-      if (this.peerConnection && oldVideoTrack) {
+      if (this.peerConnection && newVideoTrack) {
         const sender = this.peerConnection.getSenders().find((s) => s.track && s.track.kind === 'video')
         if (sender) {
           await sender.replaceTrack(newVideoTrack)
         }
       }
 
-      if (oldVideoTrack) {
-        this.localStream.removeTrack(oldVideoTrack)
-        oldVideoTrack.stop()
+      if (newVideoTrack) {
+        this.localStream.addTrack(newVideoTrack)
       }
-
-      this.localStream.addTrack(newVideoTrack)
       this.notifyState()
     } catch (err) {
       console.warn('[CallManager] Flip camera failed:', err)

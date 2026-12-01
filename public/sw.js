@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v88 - Finger Swipe-Right & OS History Back Navigation)
-const CACHE_NAME = 'our-universe-offline-v88'
+// Service Worker for Our Little Universe PWA (v89 - Mobile Call Speaker Toggle, Face Filters, Camera Toggle & Background Call)
+const CACHE_NAME = 'our-universe-offline-v89'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,13 +22,13 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-Bbu7V91d.js',
-  '/assets/vendor-react-Cgf5Gbw6.js',
+  '/assets/index-CgrZ9Rf0.js',
+  '/assets/vendor-react-BeV8EMLE.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
-  '/assets/vendor-icons-D8g0BQx3.js',
-  '/assets/partnerSync-DbtHOFFa.js',
-  '/assets/bundler-nfQ_18QE.js',
-  '/assets/index-EFhAP_UK.css'
+  '/assets/vendor-icons-LFc1k3_v.js',
+  '/assets/partnerSync-BBkIsp1m.js',
+  '/assets/bundler-gM5lAMND.js',
+  '/assets/index-CJjvApRb.css'
 ]
 
 // Install: pre-cache application shell and skip waiting immediately
