@@ -4396,7 +4396,7 @@ export default function App() {
         <div className="welcome-orb" />
         <div className="welcome-screen-inner">
           <div className="welcome-heart-badge" style={{ padding: 0, overflow: 'hidden', border: 'none', background: 'transparent', borderRadius: '24px' }}>
-            <img src="/pwa-512.png?v=2" alt="Our Little Universe" style={{ width: '96px', height: '96px', borderRadius: '24px', boxShadow: '0 0 45px rgba(210, 60, 255, 0.65)' }} />
+            <img src="/pwa-512.png?v=3" alt="Our Little Universe" style={{ width: '96px', height: '96px', borderRadius: '24px', boxShadow: '0 0 45px rgba(210, 60, 255, 0.65)' }} />
           </div>
 
           <h1 className="welcome-monogram">VR</h1>
@@ -4479,7 +4479,7 @@ export default function App() {
       <div className="setup-page">
         <div className="setup-card">
           <div className="brand-mark" style={{ overflow: 'hidden', padding: 0, borderRadius: '14px', width: '48px', height: '48px', background: 'transparent', boxShadow: '0 0 20px rgba(210, 60, 255, 0.45)' }}>
-            <img src="/pwa-192.png?v=2" alt="logo" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '14px' }} />
+            <img src="/pwa-192.png?v=3" alt="logo" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '14px' }} />
           </div>
           <p className="eyebrow">YOUR PRIVATE SPACE</p>
           <h1>Every story needs<br/><em>a place to live.</em></h1>
@@ -4960,7 +4960,7 @@ export default function App() {
       <header className="topbar">
         <a className="brand" href="#" onClick={e=>e.preventDefault()}>
           <div className="brand-mark" style={{ overflow: 'hidden', padding: 0, borderRadius: '14px', background: 'transparent', boxShadow: '0 0 16px rgba(210, 60, 255, 0.45)' }}>
-            <img src="/pwa-192.png?v=2" alt="logo" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '14px' }} />
+            <img src="/pwa-192.png?v=3" alt="logo" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '14px' }} />
           </div>
           <div>
             <span>our little universe</span>
@@ -7275,7 +7275,7 @@ export default function App() {
           <Modal title="Install Our Universe App" onClose={() => setShowInstallHelp(false)}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', fontSize: '13px', lineHeight: 1.6 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px', background: 'rgba(255,255,255,0.06)', padding: '12px', borderRadius: '14px' }}>
-                <img src="/pwa-192.png?v=2" alt="logo" style={{ width: '48px', height: '48px', borderRadius: '12px', boxShadow: '0 0 15px rgba(210, 60, 255, 0.4)' }}/>
+                <img src="/pwa-192.png?v=3" alt="logo" style={{ width: '48px', height: '48px', borderRadius: '12px', boxShadow: '0 0 15px rgba(210, 60, 255, 0.4)' }}/>
                 <div>
                   <strong>Our Little Universe</strong>
                   <div style={{ fontSize: '11px', color: '#b7aabd' }}>Official PWA · Fullscreen experience</div>
@@ -7763,7 +7763,7 @@ function AuthScreen(p) {
         </div>
 
         <div className="auth-art" style={{ display: 'grid', placeItems: 'center', height: '76px', margin: '5px 0 12px' }}>
-          <img src="/pwa-192.png?v=2" alt="logo" style={{ width: '64px', height: '64px', borderRadius: '16px', boxShadow: '0 0 35px rgba(210, 60, 255, 0.55)' }} />
+          <img src="/pwa-192.png?v=3" alt="logo" style={{ width: '64px', height: '64px', borderRadius: '16px', boxShadow: '0 0 35px rgba(210, 60, 255, 0.55)' }} />
         </div>
         <p className="eyebrow" style={{ textAlign: 'center', justifyContent: 'center' }}>VR · PRIVATE UNIVERSE</p>
 

@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v97 - Show Invite Partner with Code on Chat for New Users)
-const CACHE_NAME = 'our-universe-offline-v97'
+// Service Worker for Our Little Universe PWA (v98 - New Custom App Logo & PWA Icons)
+const CACHE_NAME = 'our-universe-offline-v98'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -10,9 +10,9 @@ const PRECACHE_ASSETS = [
   '/manifest.json',
   '/app-logo.png',
   '/pwa-192.png',
-  '/pwa-192.png?v=2',
+  '/pwa-192.png?v=3',
   '/pwa-512.png',
-  '/pwa-512.png?v=2',
+  '/pwa-512.png?v=3',
   '/pwa-maskable-192.png',
   '/pwa-maskable-512.png',
   '/pwa-192.svg',
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-LAJkk7VO.js',
+  '/assets/index-BahAN1_i.js',
   '/assets/vendor-react-BZyL4A3h.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-DJUOqWDh.js',
-  '/assets/partnerSync-Byp0Npny.js',
+  '/assets/partnerSync-DtO3R-90.js',
   '/assets/bundler-CAqM1klx.js',
   '/assets/index-CnVcA7cQ.css'
 ]
