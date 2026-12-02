@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v96 - Shared Space Love Notes Cloud Sync & Realtime)
-const CACHE_NAME = 'our-universe-offline-v96'
+// Service Worker for Our Little Universe PWA (v97 - Show Invite Partner with Code on Chat for New Users)
+const CACHE_NAME = 'our-universe-offline-v97'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,12 +22,12 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-DD0-o0VQ.js',
-  '/assets/vendor-react-BTlwdiQy.js',
+  '/assets/index-LAJkk7VO.js',
+  '/assets/vendor-react-BZyL4A3h.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
-  '/assets/vendor-icons-BQbTd4JI.js',
-  '/assets/partnerSync-DzTI8_Pc.js',
-  '/assets/bundler-owNmmVhp.js',
+  '/assets/vendor-icons-DJUOqWDh.js',
+  '/assets/partnerSync-Byp0Npny.js',
+  '/assets/bundler-CAqM1klx.js',
   '/assets/index-CnVcA7cQ.css'
 ]
 

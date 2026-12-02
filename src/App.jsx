@@ -747,21 +747,32 @@ export default function App() {
   const chatServiceRef = useRef(null)
   const seenChatIdsRef = useRef(new Set())
 
-  // Partner representation (e.g. Varsha if on 9652466818, or Rishi if on 7287868393)
+  // Partner representation (only defaults to Rishi/Varsha for the primary couple; new users see Invite Partner until someone joins)
   const partnerUser = useMemo(() => {
-    const myPhone = getCanonicalPhone(session?.user?.phone || '9652466818')
-    const partnerMember = members.find(m => getCanonicalPhone(m.phone) !== myPhone)
+    const myPhone = getCanonicalPhone(session?.user?.phone || '')
+    const partnerMember = members.find(m => m?.phone && getCanonicalPhone(m.phone) !== myPhone)
     if (partnerMember) {
+      const pCanon = getCanonicalPhone(partnerMember.phone)
       return {
         phone: partnerMember.phone,
-        name: partnerMember.phone === '7287868393' ? 'Varsha' : (partnerMember.phone === '9652466818' ? 'Rishi' : 'My Love')
+        name: pCanon === '7287868393' ? 'Varsha' : (pCanon === '9652466818' ? 'Rishi' : (partnerMember.name || 'Your Partner'))
       }
     }
-    return {
-      phone: myPhone === '9652466818' ? '7287868393' : '9652466818',
-      name: myPhone === '9652466818' ? 'Varsha' : 'Rishi'
+    if (space?.owner_phone && getCanonicalPhone(space.owner_phone) !== myPhone) {
+      const oCanon = getCanonicalPhone(space.owner_phone)
+      return {
+        phone: space.owner_phone,
+        name: oCanon === '7287868393' ? 'Varsha' : (oCanon === '9652466818' ? 'Rishi' : 'Your Partner')
+      }
     }
-  }, [members, session?.user?.phone])
+    if (myPhone === '9652466818') {
+      return { phone: '7287868393', name: 'Varsha' }
+    }
+    if (myPhone === '7287868393') {
+      return { phone: '9652466818', name: 'Rishi' }
+    }
+    return null
+  }, [members, session?.user?.phone, space?.owner_phone])
 
   // Initialize WebRTC Call Manager & Chat Service for current space
   useEffect(() => {
@@ -769,6 +780,13 @@ export default function App() {
 
     const spaceId = space.id
     const currentUserObj = session?.user || { phone: '9652466818', name: userName || 'My Love' }
+
+    // Sync space members so new users unlock Chat automatically once their partner joins
+    supabase.from('space_members').select('*').eq('space_id', spaceId).then(({ data }) => {
+      if (Array.isArray(data) && data.length > 0) {
+        setMembers(data)
+      }
+    }, () => {})
 
     // 1. Initialize WebRTC CallManager
     callManagerRef.current = new CallManager({
@@ -5305,26 +5323,71 @@ export default function App() {
         </div>
 
         {togetherSubTab === 'chat' && (
-          <ChatView
-            spaceId={space?.id || DEFAULT_SPACE.id}
-            currentUser={session?.user || { phone: '9652466818' }}
-            partner={partnerUser}
-            messages={chatMessages}
-            onSendMessage={handleSendMessage}
-            onSendPhoto={handleSendPhotoMessage}
-            onRetryMessage={handleRetryMessage}
-            onStartVoiceCall={handleStartVoiceCall}
-            onStartVideoCall={handleStartVideoCall}
-            onToggleReaction={handleToggleChatReaction}
-            onUnsendMessage={handleUnsendMessage}
-            isPartnerTyping={isPartnerTyping}
-            isPartnerOnline={isPartnerOnline}
-            notificationPermission={notifPermission}
-            onEnableNotifications={enableChatNotifications}
-            onTyping={handleSendTyping}
-            onLoadEarlier={handleLoadEarlierMessages}
-            hasMoreEarlier={hasMoreEarlier}
-          />
+          !partnerUser ? (
+            <div className="chat-view-container" style={{ justifyContent: 'center', alignItems: 'center', padding: '24px', textAlign: 'center' }}>
+              <div style={{ maxWidth: '360px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px' }}>
+                <div style={{
+                  width: '64px', height: '64px', borderRadius: '50%',
+                  background: 'rgba(255, 77, 109, 0.14)', border: '1px solid rgba(255, 77, 109, 0.35)',
+                  display: 'grid', placeItems: 'center', color: '#ff8ba8'
+                }}>
+                  <Users size={28} />
+                </div>
+                <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: '#fff' }}>
+                  Invite Your Partner to Chat
+                </h2>
+                <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)', lineHeight: 1.5 }}>
+                  Share your private invite code below so your partner can join your space and start chatting & calling with you.
+                </p>
+                <div className="invite-code" style={{ width: '100%', justifyContent: 'center', gap: '10px' }}>
+                  <span>{space?.invite_code || session?.user?.invite_code || 'VR-LOVE'}</span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => copyInviteCode(space?.invite_code || session?.user?.invite_code || 'VR-LOVE')}
+                    aria-label="Copy invite code"
+                  >
+                    <Copy size={16} />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="primary-btn full"
+                  onClick={() => setShowInvite(true)}
+                >
+                  <Share2 size={16} /> Invite Partner with Code
+                </button>
+                <button
+                  type="button"
+                  className="outline-btn full"
+                  onClick={() => setShowJoin(true)}
+                >
+                  <Users size={16} /> Join Partner&apos;s Space with Code
+                </button>
+              </div>
+            </div>
+          ) : (
+            <ChatView
+              spaceId={space?.id || DEFAULT_SPACE.id}
+              currentUser={session?.user || { phone: '9652466818' }}
+              partner={partnerUser}
+              messages={chatMessages}
+              onSendMessage={handleSendMessage}
+              onSendPhoto={handleSendPhotoMessage}
+              onRetryMessage={handleRetryMessage}
+              onStartVoiceCall={handleStartVoiceCall}
+              onStartVideoCall={handleStartVideoCall}
+              onToggleReaction={handleToggleChatReaction}
+              onUnsendMessage={handleUnsendMessage}
+              isPartnerTyping={isPartnerTyping}
+              isPartnerOnline={isPartnerOnline}
+              notificationPermission={notifPermission}
+              onEnableNotifications={enableChatNotifications}
+              onTyping={handleSendTyping}
+              onLoadEarlier={handleLoadEarlierMessages}
+              hasMoreEarlier={hasMoreEarlier}
+            />
+          )
         )}
 
         {togetherSubTab === 'dates' && (
