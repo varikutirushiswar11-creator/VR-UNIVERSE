@@ -215,6 +215,47 @@ export async function getOfflineMedia(id) {
   }
 }
 
+// Fast metadata-only scan of IndexedDB (does NOT load Blobs or create ObjectURLs in RAM)
+export async function getAllOfflineMeta() {
+  try {
+    const db = await openDB()
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_BLOBS, 'readonly')
+        const store = tx.objectStore(STORE_BLOBS)
+        const results = []
+        const req = store.openCursor()
+        req.onsuccess = (e) => {
+          const cursor = e.target.result
+          if (!cursor) return resolve(results)
+          const r = cursor.value
+          if (r && (!r.owner_user_id || r.owner_user_id === activeNamespace.userId)) {
+            results.push({
+              ...(r.meta || {}),
+              id: r.id,
+              space_id: r.space_id || r.meta?.space_id || '',
+              file_name: r.file_name,
+              media_type: r.mime_type?.startsWith('video/') ? 'video' : 'image',
+              mime_type: r.mime_type,
+              size_bytes: r.size_bytes,
+              sync_status: r.sync_status,
+              album_id: r.album_id || r.meta?.album_id || 'alb-1',
+              captured_at: r.captured_at || r.meta?.captured_at,
+              signedUrl: ''
+            })
+          }
+          cursor.continue()
+        }
+        req.onerror = () => resolve(results)
+      } catch {
+        resolve([])
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
 // Get all offline stored media with active object URLs
 export async function getAllOfflineMedia() {
   try {

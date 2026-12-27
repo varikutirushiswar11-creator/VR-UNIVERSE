@@ -29,7 +29,7 @@ import {
   localOtpSecondsLeft,
   clearLocalOtp
 } from './services/localOtp.js'
-import { saveOfflineMedia, getAllOfflineMedia, getPendingSyncMedia, updateSyncStatus, deleteOfflineMedia, updateOfflineMeta, getOfflineMedia, setOfflineNamespace, clearOfflineNamespace, migrateLegacyOfflineMediaForSpace } from './offlineStorage'
+import { saveOfflineMedia, getAllOfflineMedia, getAllOfflineMeta, getPendingSyncMedia, updateSyncStatus, deleteOfflineMedia, updateOfflineMeta, getOfflineMedia, setOfflineNamespace, clearOfflineNamespace, migrateLegacyOfflineMediaForSpace } from './offlineStorage'
 import { downloadManager } from './services/downloadManager.js'
 import { storageAdapter } from './services/storageAdapter.js'
 import { PARTNERSHIP_STATUS, getScopedStorageKey, clearSessionLocalCaches } from './services/security.js'
@@ -3695,16 +3695,13 @@ export default function App() {
         localStorage.setItem('our_universe_active_space', JSON.stringify(authorizedSpace))
       } catch {}
 
-      // Fast-path: immediately render local offline/cached memories before cloud fetch completes
+      // Fast-path: metadata-only scan of local IndexedDB (zero Blob RAM allocation on startup)
       const memoryMap = new Map()
-      const localBlobs = await getAllOfflineMedia()
-      localBlobs.forEach(item => {
+      const localMeta = await getAllOfflineMeta()
+      localMeta.forEach(item => {
         if (!item || !item.id) return
         if (item.space_id === spaceRow.id) {
-          memoryMap.set(item.id, {
-            ...item,
-            signedUrl: item.signedUrl || ''
-          })
+          memoryMap.set(item.id, item)
         }
       })
       if (memoryMap.size > 0) {
@@ -3729,10 +3726,10 @@ export default function App() {
         setAlbums(finalAlbums)
         try { localStorage.setItem(getScopedStorageKey('our_universe_albums', authUid, spaceRow.id), JSON.stringify(finalAlbums)) } catch {}
 
-        // 2. RECOVER & MERGE MEMORIES: Overlay cloud memories with private signed URLs
-        const signedUrlMap = await storageAdapter.getSignedMediaUrlsBatch(
-          (mem || []).map(m => m.storage_path).filter(Boolean)
-        )
+        // 2. RECOVER & MERGE MEMORIES: Sign ONLY the first 24 visible paths upfront for instant render;
+        //    remaining tiles sign lazily on scroll inside LazyMediaTile.
+        const topPaths = (mem || []).slice(0, 24).map(m => m.storage_path).filter(Boolean)
+        const signedUrlMap = await storageAdapter.getSignedMediaUrlsBatch(topPaths)
         const cloudMapped = (mem || []).map(m => ({
           ...m,
           signedUrl: signedUrlMap.get(m.storage_path) || ''
@@ -4603,34 +4600,12 @@ export default function App() {
                   else handleViewPhoto(featuredIndex)
                 }}
               >
-                {currentFeatured.media_type === 'video' ? (
-                  <video
-                    src={currentFeatured.signedUrl}
-                    muted
-                    loop
-                    autoPlay
-                    playsInline
-                    className="album-highlight-media"
-                    onError={async (e) => {
-                      const rec = await getOfflineMedia(currentFeatured.id)
-                      if (rec?.signedUrl && e.currentTarget.src !== rec.signedUrl) {
-                        e.currentTarget.src = rec.signedUrl
-                      }
-                    }}
-                  />
-                ) : (
-                  <img
-                    src={currentFeatured.signedUrl}
-                    alt={currentFeatured.title || currentFeatured.file_name}
-                    className="album-highlight-media"
-                    onError={async (e) => {
-                      const rec = await getOfflineMedia(currentFeatured.id)
-                      if (rec?.signedUrl && e.currentTarget.src !== rec.signedUrl) {
-                        e.currentTarget.src = rec.signedUrl
-                      }
-                    }}
-                  />
-                )}
+                <LazyMediaTile
+                  memory={currentFeatured}
+                  className="album-highlight-media"
+                  getOfflineMedia={getOfflineMedia}
+                  autoPlayVideo
+                />
                 <div className="album-highlight-overlay" />
                 <div className="album-highlight-text">
                   <h2 className="album-highlight-title">Best of {currentMonthLong}</h2>
