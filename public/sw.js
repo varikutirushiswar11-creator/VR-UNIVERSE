@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v101 - Verified Owner 9652466818 Lock & Fast Moments Load)
-const CACHE_NAME = 'our-universe-offline-v101'
+// Service Worker for Our Little Universe PWA (v102 - Restore All 525 Moments & Filter Chat Rows)
+const CACHE_NAME = 'our-universe-offline-v102'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-pS0YFYhS.js',
+  '/assets/index-Ccij0PWD.js',
   '/assets/vendor-react-BZyL4A3h.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-DJUOqWDh.js',
-  '/assets/partnerSync-BHKJoysd.js',
+  '/assets/partnerSync-BNzR16cA.js',
   '/assets/bundler-CAqM1klx.js',
   '/assets/index-CnVcA7cQ.css'
 ]

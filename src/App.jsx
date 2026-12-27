@@ -1588,7 +1588,7 @@ export default function App() {
         },
         async (payload) => {
           const item = payload.new
-          if (!item || !item.id) return
+          if (!item || !item.id || item.media_type === 'chat_msg' || item.media_type === 'love_note') return
 
           const signedMediaUrl = await storageAdapter.getSignedMediaUrl(item.storage_path)
           const memoryItem = {
@@ -1713,6 +1713,8 @@ export default function App() {
           .from('memories')
           .select('*')
           .eq('space_id', spaceId)
+          .neq('media_type', 'chat_msg')
+          .neq('media_type', 'love_note')
           .order('created_at', { ascending: false })
           .limit(2000)
 

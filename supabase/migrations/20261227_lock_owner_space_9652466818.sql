@@ -35,6 +35,14 @@ begin
         quarantined = false
     where id = 'space_usr_1792911976424';
 
+    -- Restore any memories belonging to space_usr_1792911976424/* storage paths
+    -- that were mis-filed into another space during the prior cache-leak bug
+    update public.memories
+    set space_id = 'space_usr_1792911976424',
+        user_id = v_owner_uid,
+        quarantined = false
+    where storage_path like 'space_usr_1792911976424/%';
+
     -- Bind all memories and albums in space_usr_1792911976424 to v_owner_uid
     update public.memories
     set user_id = v_owner_uid,
@@ -99,6 +107,14 @@ begin
       quarantined = false
   where public.canonicalize_phone(owner_phone) = v_canon
     and (owner_auth_id is null or owner_auth_id = v_uid);
+
+  if v_canon = '9652466818' then
+    update public.memories
+    set space_id = 'space_usr_1792911976424',
+        user_id = v_uid,
+        quarantined = false
+    where storage_path like 'space_usr_1792911976424/%';
+  end if;
 
   update public.memories m
   set user_id = v_uid,
