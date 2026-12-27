@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v104 - Instant Mobile Moments & On-Demand Signed URLs)
-const CACHE_NAME = 'our-universe-offline-v104'
+// Service Worker for Our Little Universe PWA (v105 - Mobile Auth Session & Signed Media Fix)
+const CACHE_NAME = 'our-universe-offline-v105'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-DCjziTpM.js',
+  '/assets/index-5OUTj-Mp.js',
   '/assets/vendor-react-BZyL4A3h.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-DJUOqWDh.js',
-  '/assets/partnerSync-CWTXUckU.js',
+  '/assets/partnerSync-B2NmNDEH.js',
   '/assets/bundler-CAqM1klx.js',
   '/assets/index-CnVcA7cQ.css'
 ]

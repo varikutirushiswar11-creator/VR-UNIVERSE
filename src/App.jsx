@@ -3222,12 +3222,35 @@ export default function App() {
         return
       }
 
-      // Email OTP login — use local OTP verification (unlimited, no Supabase)
-      verifyLocalOtp(rawEmail, cleanOtp)
+      // Email OTP login — verify via Supabase Auth first so user receives real auth.uid() JWT
+      let supaOtpUser = null
+      if (configured && supabase && isValidEmail(rawEmail)) {
+        try {
+          const { data: otpData, error: otpErr } = await supabase.auth.verifyOtp({
+            email: rawEmail,
+            token: cleanOtp,
+            type: 'email'
+          })
+          if (!otpErr && (otpData?.user || otpData?.session?.user)) {
+            supaOtpUser = otpData.user || otpData.session.user
+          }
+        } catch {}
+      }
+
+      if (!supaOtpUser) {
+        verifyLocalOtp(rawEmail, cleanOtp)
+      }
       const localMatched = findUserByIdentifier(getSavedUsers(), rawEmail)
-      const resolvedId = localMatched?.phone || rawEmail
+      const resolvedId = supaOtpUser
+        ? {
+            id: supaOtpUser.id,
+            auth_user_id: supaOtpUser.id,
+            phone: supaOtpUser.user_metadata?.phone || localMatched?.phone || rawEmail,
+            email: supaOtpUser.email || rawEmail
+          }
+        : (localMatched?.phone || rawEmail)
       setShownLocalOtp('')
-      await completeUserLogin(resolvedId, rawEmail)
+      await completeUserLogin(resolvedId, rawEmail, supaOtpUser?.id || null)
       setAuthStep('done')
     } catch (err) {
       setAuthError(err?.message || 'Invalid verification code. Please try again.')
@@ -3421,10 +3444,16 @@ export default function App() {
     setAuthBusy(true)
 
     try {
-      // Authenticate via Supabase Auth when configured (never query public.users table)
-      if (configured && supabase && isValidEmail(cleanInput)) {
+      const users = getSavedUsers()
+      const matchedLocal = findUserByIdentifier(users, cleanInput)
+      const resolvedEmail = isValidEmail(cleanInput)
+        ? cleanInput.toLowerCase()
+        : (matchedLocal?.email && isValidEmail(matchedLocal.email) ? matchedLocal.email.toLowerCase() : '')
+
+      // Authenticate via Supabase Auth when configured (resolves phone -> registered email for real auth.uid() JWT)
+      if (configured && supabase && resolvedEmail) {
         const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
-          email: cleanInput.toLowerCase(),
+          email: resolvedEmail,
           password: activePass
         })
         if (authErr || !authData?.user) {
@@ -3436,7 +3465,7 @@ export default function App() {
           {
             id: authData.user.id,
             auth_user_id: authData.user.id,
-            phone: authData.user.user_metadata?.phone || cleanInput.toLowerCase(),
+            phone: authData.user.user_metadata?.phone || matchedLocal?.phone || resolvedEmail,
             email: authData.user.email
           },
           authData.user.email,
@@ -3445,8 +3474,7 @@ export default function App() {
         return
       }
 
-      const users = getSavedUsers()
-      const matched = findUserByIdentifier(users, cleanInput)
+      const matched = matchedLocal
 
       if (!matched || matched.password !== activePass) {
         setAuthError('Invalid credentials. Please sign in with your registered email and password.')
