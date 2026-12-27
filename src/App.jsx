@@ -161,19 +161,10 @@ function createAvatarDataUrl(file, maxSide = 256) {
 
 const INITIAL_USERS = [
   {
-    id: 'usr_1792911976424',
+    id: 'usr_1792947524703',
     phone: '9652466818',
     email: 'varikutirushiswar11@gmail.com',
     name: 'Rishi (9652466818)',
-    password: 'password123',
-    invite_code: 'VR-6818WW',
-    createdAt: '2026-10-24T00:00:00.000Z'
-  },
-  {
-    id: 'usr_1792911976425',
-    phone: '7287868393',
-    name: 'Varsha (7287868393)',
-    password: 'password123',
     invite_code: 'VR-6818WW',
     createdAt: '2026-10-24T00:00:00.000Z'
   }

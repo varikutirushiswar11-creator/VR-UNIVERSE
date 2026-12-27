@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v102 - Restore All 525 Moments & Filter Chat Rows)
-const CACHE_NAME = 'our-universe-offline-v102'
+// Service Worker for Our Little Universe PWA (v103 - Single Owner Account Cleanup)
+const CACHE_NAME = 'our-universe-offline-v103'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-Ccij0PWD.js',
+  '/assets/index-CViPsYzI.js',
   '/assets/vendor-react-BZyL4A3h.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-DJUOqWDh.js',
-  '/assets/partnerSync-BNzR16cA.js',
+  '/assets/partnerSync-oWV-CfF8.js',
   '/assets/bundler-CAqM1klx.js',
   '/assets/index-CnVcA7cQ.css'
 ]
