@@ -29,7 +29,7 @@ import {
   localOtpSecondsLeft,
   clearLocalOtp
 } from './services/localOtp.js'
-import { saveOfflineMedia, getAllOfflineMedia, getPendingSyncMedia, updateSyncStatus, deleteOfflineMedia, updateOfflineMeta, getOfflineMedia, setOfflineNamespace, clearOfflineNamespace } from './offlineStorage'
+import { saveOfflineMedia, getAllOfflineMedia, getPendingSyncMedia, updateSyncStatus, deleteOfflineMedia, updateOfflineMeta, getOfflineMedia, setOfflineNamespace, clearOfflineNamespace, migrateLegacyOfflineMediaForSpace } from './offlineStorage'
 import { downloadManager } from './services/downloadManager.js'
 import { storageAdapter } from './services/storageAdapter.js'
 import { PARTNERSHIP_STATUS, getScopedStorageKey, clearSessionLocalCaches } from './services/security.js'
@@ -3652,6 +3652,15 @@ export default function App() {
       }
 
       // If no space exists yet for this authenticated user, create an isolated personal space
+      if (!spaceRow && activeUser?.phone) {
+        try {
+          const { data: claimedSpace } = await supabase.rpc('claim_verified_phone_space', {
+            p_phone: activeUser.phone
+          })
+          if (claimedSpace?.id) spaceRow = claimedSpace
+        } catch {}
+      }
+
       if (!spaceRow) {
         const userSpaceId = 'space_' + authUid
         const userCode = generateUniqueInviteCode(activeUser.phone || authUid)
@@ -3683,10 +3692,34 @@ export default function App() {
       setOfflineNamespace(authUid, authorizedSpace.id)
       await downloadManager.resetForAccountSwitch(authUid, authorizedSpace.id)
 
+      // Migrate legacy offline blobs on this device if they belong to this verified space
+      if (authorizedSpace.id === 'space_usr_1792911976424' || authorizedSpace.owner_phone === '9652466818') {
+        await migrateLegacyOfflineMediaForSpace(authorizedSpace.id)
+      }
+
       setSpace(authorizedSpace)
       try {
         localStorage.setItem('our_universe_active_space', JSON.stringify(authorizedSpace))
       } catch {}
+
+      // Fast-path: immediately render local offline/cached memories before cloud fetch completes
+      const memoryMap = new Map()
+      const localBlobs = await getAllOfflineMedia()
+      localBlobs.forEach(item => {
+        if (!item || !item.id) return
+        if (item.space_id === spaceRow.id) {
+          memoryMap.set(item.id, {
+            ...item,
+            signedUrl: item.signedUrl || ''
+          })
+        }
+      })
+      if (memoryMap.size > 0) {
+        const fastLocal = Array.from(memoryMap.values()).sort((a, b) =>
+          String(b.captured_at || b.created_at || '1970-01-01').localeCompare(String(a.captured_at || a.created_at || '1970-01-01'))
+        )
+        setMemories(fastLocal)
+      }
 
       // 2. Fetch cloud albums & memories in parallel strictly for spaceRow.id
       try {
@@ -3703,22 +3736,7 @@ export default function App() {
         setAlbums(finalAlbums)
         try { localStorage.setItem(getScopedStorageKey('our_universe_albums', authUid, spaceRow.id), JSON.stringify(finalAlbums)) } catch {}
 
-        // 2. RECOVER & MERGE MEMORIES: Strictly scoped to this authenticated user & space
-        const localBlobs = await getAllOfflineMedia()
-        const memoryMap = new Map()
-
-        // Only include local offline media that belongs to spaceRow.id
-        localBlobs.forEach(item => {
-          if (!item || !item.id) return
-          if (item.space_id === spaceRow.id) {
-            memoryMap.set(item.id, {
-              ...item,
-              signedUrl: item.signedUrl || ''
-            })
-          }
-        })
-
-        // Overlay cloud memories for this space with short-lived private signed URLs
+        // 2. RECOVER & MERGE MEMORIES: Overlay cloud memories with private signed URLs
         const signedUrlMap = await storageAdapter.getSignedMediaUrlsBatch(
           (mem || []).map(m => m.storage_path).filter(Boolean)
         )

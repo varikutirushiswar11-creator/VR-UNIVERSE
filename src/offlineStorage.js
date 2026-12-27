@@ -25,6 +25,73 @@ export function getOfflineNamespace() {
   return { ...activeNamespace }
 }
 
+/**
+ * Safely migrate legacy pre-isolation IndexedDB records belonging to targetSpaceId
+ * into the currently active authenticated user's isolated IndexedDB database.
+ * Only runs once when the user's isolated store is empty and only copies items
+ * matching targetSpaceId.
+ */
+export async function migrateLegacyOfflineMediaForSpace(targetSpaceId) {
+  if (!activeNamespace.userId || !targetSpaceId || typeof window === 'undefined' || !('indexedDB' in window)) {
+    return 0
+  }
+  try {
+    const existingIds = await getDownloadedIds()
+    if (existingIds.size > 0) return 0
+
+    const legacyRecords = await new Promise((resolve) => {
+      const req = indexedDB.open(DB_PREFIX, DB_VERSION)
+      req.onupgradeneeded = () => {
+        // Do not create legacy store if it didn't exist
+      }
+      req.onsuccess = (e) => {
+        const db = e.target.result
+        if (!db.objectStoreNames.contains(STORE_BLOBS)) {
+          db.close()
+          return resolve([])
+        }
+        try {
+          const tx = db.transaction(STORE_BLOBS, 'readonly')
+          const store = tx.objectStore(STORE_BLOBS)
+          const allReq = store.getAll()
+          allReq.onsuccess = () => {
+            const rows = allReq.result || []
+            db.close()
+            resolve(rows)
+          }
+          allReq.onerror = () => { db.close(); resolve([]) }
+        } catch {
+          db.close()
+          resolve([])
+        }
+      }
+      req.onerror = () => resolve([])
+    })
+
+    const matching = legacyRecords.filter(rec => {
+      const recSpace = rec?.space_id || rec?.meta?.space_id
+      return rec?.id && (recSpace === targetSpaceId || (!recSpace && targetSpaceId === 'space_usr_1792911976424'))
+    })
+
+    let migrated = 0
+    for (const rec of matching) {
+      await saveOfflineMedia(rec.id, rec.blob || null, {
+        ...(rec.meta || {}),
+        space_id: targetSpaceId,
+        file_name: rec.file_name,
+        mime_type: rec.mime_type,
+        size_bytes: rec.size_bytes,
+        sync_status: rec.sync_status || 'synced',
+        captured_at: rec.captured_at
+      })
+      migrated++
+    }
+    return migrated
+  } catch {
+    return 0
+  }
+}
+
 function getActiveDbName() {
   if (!activeNamespace.userId) return null
   return `${DB_PREFIX}_${activeNamespace.userId}`
