@@ -195,3 +195,18 @@ test('Unique Mobile Number: duplicate registration with same canonical phone (+9
   assert.ok(findUserByIdentifier(existingUsers, '09652466818'))
   assert.strictEqual(findUserByIdentifier(existingUsers, '9999999999'), null)
 })
+
+test('Partner Auto-Sync: authorized partner (7287868393) accesses shared space while uninvited third user stays BLOCKED', () => {
+  const USER_C_UID = '33333333-3333-4333-8333-333333333333'
+  const sharedPartnership = [{
+    partnership_id: 'part-vr-6818ww',
+    space_id: SPACE_A.id,
+    user_a_id: USER_A_UID,
+    user_b_id: USER_B_UID,
+    invitation_status: PARTNERSHIP_STATUS.ACCEPTED,
+    revoked_at: null
+  }]
+  assert.strictEqual(verifyAuthUidSpaceAccess(USER_A_UID, SPACE_A, sharedPartnership), true)
+  assert.strictEqual(verifyAuthUidSpaceAccess(USER_B_UID, SPACE_A, sharedPartnership), true)
+  assert.strictEqual(verifyAuthUidSpaceAccess(USER_C_UID, SPACE_A, sharedPartnership), false)
+})
