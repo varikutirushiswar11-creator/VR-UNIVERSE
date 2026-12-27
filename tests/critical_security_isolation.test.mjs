@@ -8,6 +8,7 @@ import {
   getScopedStorageKey,
   clearSessionLocalCaches
 } from '../src/services/security.js'
+import { findUserByIdentifier } from '../src/services/emailOtp.js'
 import {
   setOfflineNamespace,
   clearOfflineNamespace,
@@ -183,4 +184,14 @@ test('Security Scenario 12: Accessing offline vault while logged out or under an
   setOfflineNamespace(USER_B_UID, SPACE_B.id)
   assert.strictEqual(getOfflineNamespace().userId, USER_B_UID)
   clearOfflineNamespace()
+})
+
+test('Unique Mobile Number: duplicate registration with same canonical phone (+91, leading 0, spaces) is detected', () => {
+  const existingUsers = [
+    { id: USER_A_UID, phone: '9652466818', email: 'usera@example.com' }
+  ]
+  assert.ok(findUserByIdentifier(existingUsers, '9652466818'))
+  assert.ok(findUserByIdentifier(existingUsers, '+91 96524 66818'))
+  assert.ok(findUserByIdentifier(existingUsers, '09652466818'))
+  assert.strictEqual(findUserByIdentifier(existingUsers, '9999999999'), null)
 })

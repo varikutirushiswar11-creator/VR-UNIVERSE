@@ -3165,6 +3165,13 @@ export default function App() {
           setAuthError('This mobile number or email is already registered! Switch to Sign In to log in.')
           return
         }
+        if (configured && supabase) {
+          const { data: isAvailable, error: availErr } = await supabase.rpc('check_mobile_available', { p_phone: canonPhone })
+          if (!availErr && isAvailable === false) {
+            setAuthError('An account with this mobile number already exists! Please sign in instead.')
+            return
+          }
+        }
       } catch {}
 
       setEmail(rawEmail)
@@ -3258,8 +3265,16 @@ export default function App() {
       const uniqueInviteCode = generateUniqueInviteCode(cleanPhone)
 
       let existing = findUserByIdentifier(users, cleanPhone) || (cleanEmail ? findUserByIdentifier(users, cleanEmail) : null)
+      if (!existing && configured && supabase) {
+        try {
+          const { data: isAvailable, error: availErr } = await supabase.rpc('check_mobile_available', { p_phone: cleanPhone })
+          if (!availErr && isAvailable === false) {
+            existing = { phone: cleanPhone }
+          }
+        } catch {}
+      }
       if (existing) {
-        setAuthError('This mobile number or email is already registered! Please switch to Sign In to log in.')
+        setAuthError('This mobile number or email is already registered! Duplicate accounts with the same mobile number are not allowed.')
         setAuthBusy(false)
         return
       }
@@ -3294,7 +3309,12 @@ export default function App() {
               }
             }
           })
-          if (!signUpErr && signUpData?.user?.id) {
+          if (signUpErr) {
+            setAuthError(signUpErr.message || 'Unable to register account. This email or mobile number may already exist.')
+            setAuthBusy(false)
+            return
+          }
+          if (signUpData?.user?.id) {
             realAuthUid = signUpData.user.id
             user.id = realAuthUid
             user.auth_user_id = realAuthUid
