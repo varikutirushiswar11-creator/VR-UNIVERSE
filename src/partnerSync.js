@@ -3,31 +3,45 @@
 // 100% offline-ready, safe, zero data loss.
 
 import JSZip from 'jszip'
-import { getAllOfflineMedia, saveOfflineMedia } from './offlineStorage.js'
+import { getAllOfflineMedia, saveOfflineMedia, getOfflineNamespace } from './offlineStorage.js'
+import { getScopedStorageKey } from './services/security.js'
 
 /**
  * Export all memories, chapters, and photos/videos into a single portable .universe vault file.
- * The user can send this file to their partner via WhatsApp, Telegram, Quick Share, Drive, etc.
+ * Strictly scoped to the currently authenticated user & space.
  * 
  * @param {Function} onProgress Callback({ current, total, percent, stage })
+ * @param {{ userId?: string, spaceId?: string, albums?: Array, memories?: Array, space?: Object }} scope
  * @returns {Promise<{ success: boolean, count: number, sizeBytes: number, file: File }>}
  */
-export async function exportMemoryVault(onProgress = () => {}) {
+export async function exportMemoryVault(onProgress = () => {}, scope = {}) {
   try {
+    const ns = getOfflineNamespace()
+    const activeUserId = scope.userId || ns.userId
+    const activeSpaceId = scope.spaceId || ns.spaceId
+    if (!activeUserId) {
+      throw new Error('Authentication required before exporting your Memory Vault.')
+    }
+
     onProgress({ current: 0, total: 0, percent: 0, stage: 'Reading memories from device...' })
 
-    // 1. Gather all offline media blobs safely from IndexedDB
-    const allMedia = await getAllOfflineMedia()
+    // 1. Gather offline media blobs strictly from this user's namespaced IndexedDB
+    const allMedia = (await getAllOfflineMedia()).filter(item =>
+      !activeSpaceId || !item.space_id || item.space_id === activeSpaceId
+    )
     const totalItems = allMedia.length
 
-    // 2. Gather metadata
-    let albums = []
-    let memoriesMeta = []
-    let activeSpace = null
+    // 2. Gather metadata from scoped storage or caller-provided state
+    let albums = Array.isArray(scope.albums) ? scope.albums : []
+    let memoriesMeta = Array.isArray(scope.memories) ? scope.memories : []
+    let activeSpace = scope.space || null
     try {
-      albums = JSON.parse(localStorage.getItem('our_universe_albums') || '[]')
-      memoriesMeta = JSON.parse(localStorage.getItem('our_universe_memories') || '[]')
-      activeSpace = JSON.parse(localStorage.getItem('our_universe_active_space') || 'null')
+      if (albums.length === 0) {
+        albums = JSON.parse(localStorage.getItem(getScopedStorageKey('our_universe_albums', activeUserId, activeSpaceId)) || '[]')
+      }
+      if (memoriesMeta.length === 0) {
+        memoriesMeta = JSON.parse(localStorage.getItem(getScopedStorageKey('our_universe_memories', activeUserId, activeSpaceId)) || '[]')
+      }
     } catch (e) {
       console.warn('Metadata read warning:', e)
     }
@@ -156,9 +170,15 @@ function downloadBlob(blob, fileName) {
  * @param {Function} onProgress Callback({ current, total, percent, stage })
  * @returns {Promise<{ success: boolean, count: number }>}
  */
-export async function importMemoryVault(file, onProgress = () => {}) {
+export async function importMemoryVault(file, onProgress = () => {}, scope = {}) {
   try {
     if (!file) throw new Error('No vault file selected.')
+    const ns = getOfflineNamespace()
+    const activeUserId = scope.userId || ns.userId
+    const activeSpaceId = scope.spaceId || ns.spaceId
+    if (!activeUserId) {
+      throw new Error('Authentication required before importing a Memory Vault.')
+    }
 
     onProgress({ current: 0, total: 0, percent: 5, stage: 'Opening vault file...' })
 
@@ -175,22 +195,19 @@ export async function importMemoryVault(file, onProgress = () => {}) {
 
     onProgress({ current: 0, total: 0, percent: 15, stage: 'Restoring chapters & space...' })
 
-    // 2. Restore space & albums & memories metadata
-    if (manifest.space) {
-      try {
-        localStorage.setItem('our_universe_active_space', JSON.stringify(manifest.space))
-      } catch {}
-    }
+    const targetSpaceId = activeSpaceId || manifest.space?.id || ''
 
+    // 2. Restore albums & memories metadata strictly into user-scoped storage
     if (manifest.albums && Array.isArray(manifest.albums) && manifest.albums.length > 0) {
       try {
-        localStorage.setItem('our_universe_albums', JSON.stringify(manifest.albums))
+        localStorage.setItem(getScopedStorageKey('our_universe_albums', activeUserId, targetSpaceId), JSON.stringify(manifest.albums))
       } catch {}
     }
 
     if (manifest.memories && Array.isArray(manifest.memories)) {
       try {
-        localStorage.setItem('our_universe_memories', JSON.stringify(manifest.memories))
+        const scopedMemories = manifest.memories.map(m => ({ ...m, space_id: targetSpaceId || m.space_id }))
+        localStorage.setItem(getScopedStorageKey('our_universe_memories', activeUserId, targetSpaceId), JSON.stringify(scopedMemories))
       } catch {}
     }
 
@@ -295,10 +312,14 @@ export async function startLiveSyncHost(inviteCode, onStatus = () => {}, onProgr
 
     conn.on('open', async () => {
       try {
-        const allMedia = await getAllOfflineMedia()
-        const albums = JSON.parse(localStorage.getItem('our_universe_albums') || '[]')
-        const memories = JSON.parse(localStorage.getItem('our_universe_memories') || '[]')
-        const space = JSON.parse(localStorage.getItem('our_universe_active_space') || 'null')
+        const ns = getOfflineNamespace()
+        if (!ns.userId) {
+          throw new Error('Authentication required before streaming memories.')
+        }
+        const allMedia = (await getAllOfflineMedia()).filter(m => !ns.spaceId || !m.space_id || m.space_id === ns.spaceId)
+        const albums = JSON.parse(localStorage.getItem(getScopedStorageKey('our_universe_albums', ns.userId, ns.spaceId || '')) || '[]')
+        const memories = JSON.parse(localStorage.getItem(getScopedStorageKey('our_universe_memories', ns.userId, ns.spaceId || '')) || '[]')
+        const space = JSON.parse(localStorage.getItem(getScopedStorageKey('our_universe_active_space', ns.userId, ns.spaceId || '')) || 'null')
 
         // Send manifest
         conn.send({
@@ -383,9 +404,11 @@ export async function connectLiveSyncClient(inviteCode, onStatus = () => {}, onP
       if (!data) return
 
       if (data.type === 'MANIFEST') {
-        if (data.space) localStorage.setItem('our_universe_active_space', JSON.stringify(data.space))
-        if (data.albums) localStorage.setItem('our_universe_albums', JSON.stringify(data.albums))
-        if (data.memories) localStorage.setItem('our_universe_memories', JSON.stringify(data.memories))
+        const ns = getOfflineNamespace()
+        if (!ns.userId) return
+        const targetSpaceId = ns.spaceId || data.space?.id || ''
+        if (data.albums) localStorage.setItem(getScopedStorageKey('our_universe_albums', ns.userId, targetSpaceId), JSON.stringify(data.albums))
+        if (data.memories) localStorage.setItem(getScopedStorageKey('our_universe_memories', ns.userId, targetSpaceId), JSON.stringify(data.memories))
       }
 
       if (data.type === 'MEMORY_ITEM') {

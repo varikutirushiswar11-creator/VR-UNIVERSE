@@ -50,17 +50,32 @@ export function LoveNotesView({
   onDeleteNote: propOnDelete,
   currentUserName = 'Love'
 }) {
-  const storageKey = `our_universe_love_notes_${spaceId || 'default'}`
+  const userScopeId = currentUser?.id || currentUser?.uid || 'anon'
+  const storageKey = `our_universe_love_notes__u_${String(userScopeId).replace(/[^a-zA-Z0-9_-]/g, '_')}_${spaceId || 'default'}`
   const channelRef = useRef(null)
 
   const [internalNotes, setInternalNotes] = useState(() => {
     try {
-      const saved = localStorage.getItem(storageKey) || localStorage.getItem('our_universe_love_notes')
+      if (!spaceId || !userScopeId || userScopeId === 'anon') return []
+      const saved = localStorage.getItem(storageKey)
       return saved ? JSON.parse(saved) : []
     } catch {
       return []
     }
   })
+
+  useEffect(() => {
+    if (!spaceId || !userScopeId || userScopeId === 'anon') {
+      setInternalNotes([])
+      return
+    }
+    try {
+      const saved = localStorage.getItem(storageKey)
+      setInternalNotes(saved ? JSON.parse(saved) : [])
+    } catch {
+      setInternalNotes([])
+    }
+  }, [storageKey, spaceId, userScopeId])
 
   // Sync from Supabase `memories` (media_type = 'love_note') + Realtime broadcast so both partners see notes immediately or upon joining
   useEffect(() => {

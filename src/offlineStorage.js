@@ -1,16 +1,45 @@
-// IndexedDB Offline Storage for Our Little Universe
-// Persists raw photo and video blobs locally so they are 100% accessible offline & across reloads
+// Account-namespaced IndexedDB Offline Storage for Our Little Universe
+// Each authenticated user gets a strictly isolated IndexedDB database so cached
+// photos and videos can NEVER leak across accounts on the same device.
 
-const DB_NAME = 'our_little_universe_db'
+const DB_PREFIX = 'our_little_universe_db'
 const DB_VERSION = 1
 const STORE_BLOBS = 'memories_blobs'
+
+let activeNamespace = {
+  userId: null,
+  spaceId: null
+}
+
+export function setOfflineNamespace(userId, spaceId = null) {
+  const cleanUser = userId ? String(userId).replace(/[^a-zA-Z0-9_-]/g, '_') : null
+  const cleanSpace = spaceId ? String(spaceId).replace(/[^a-zA-Z0-9_-]/g, '_') : null
+  activeNamespace = { userId: cleanUser, spaceId: cleanSpace }
+}
+
+export function clearOfflineNamespace() {
+  activeNamespace = { userId: null, spaceId: null }
+}
+
+export function getOfflineNamespace() {
+  return { ...activeNamespace }
+}
+
+function getActiveDbName() {
+  if (!activeNamespace.userId) return null
+  return `${DB_PREFIX}_${activeNamespace.userId}`
+}
 
 function openDB() {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined' || !('indexedDB' in window)) {
       return reject(new Error('IndexedDB not supported'))
     }
-    const request = indexedDB.open(DB_NAME, DB_VERSION)
+    const dbName = getActiveDbName()
+    if (!dbName) {
+      return reject(new Error('Offline vault locked: authentication required'))
+    }
+    const request = indexedDB.open(dbName, DB_VERSION)
 
     request.onupgradeneeded = (e) => {
       const db = e.target.result
@@ -52,6 +81,8 @@ export async function saveOfflineMedia(id, fileOrBlob, meta = {}) {
       const store = tx.objectStore(STORE_BLOBS)
       const record = {
         id,
+        owner_user_id: activeNamespace.userId,
+        space_id: meta?.space_id || activeNamespace.spaceId || '',
         blob: cleanBlob,
         file_name: fileOrBlob?.name || meta?.file_name || 'memory',
         mime_type: fileOrBlob?.type || meta?.mime_type || 'image/jpeg',
@@ -85,6 +116,9 @@ export async function getOfflineMedia(id) {
         req.onsuccess = () => {
           const rec = req.result
           if (!rec) return resolve(null)
+          if (rec.owner_user_id && rec.owner_user_id !== activeNamespace.userId) {
+            return resolve(null)
+          }
           let signedUrl = ''
           if (rec.blob instanceof Blob) {
             try { signedUrl = URL.createObjectURL(rec.blob) } catch {}

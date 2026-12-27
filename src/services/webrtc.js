@@ -898,11 +898,12 @@ export class CallManager {
       })
     } catch {}
 
-    // Save to local call history
+    // Save to space-scoped local call history
     try {
-      const raw = localStorage.getItem('our_universe_call_logs')
+      const logKey = `our_universe_call_logs_${this.spaceId || 'default'}`
+      const raw = localStorage.getItem(logKey)
       const list = raw ? JSON.parse(raw) : []
-      localStorage.setItem('our_universe_call_logs', JSON.stringify([callRecord, ...list].slice(0, 100)))
+      localStorage.setItem(logKey, JSON.stringify([callRecord, ...list].slice(0, 100)))
     } catch {}
   }
 

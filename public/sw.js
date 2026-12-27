@@ -1,5 +1,5 @@
-// Service Worker for Our Little Universe PWA (v98 - New Custom App Logo & PWA Icons)
-const CACHE_NAME = 'our-universe-offline-v98'
+// Service Worker for Our Little Universe PWA (v99 - Critical Security & Data Isolation)
+const CACHE_NAME = 'our-universe-offline-v99'
 const FONT_CACHE = 'our-universe-fonts-v1'
 const IMAGE_CACHE = 'our-universe-images-v2'
 
@@ -22,11 +22,11 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/sample-video.mp4',
-  '/assets/index-BahAN1_i.js',
+  '/assets/index-CLHvpbZA.js',
   '/assets/vendor-react-BZyL4A3h.js',
   '/assets/vendor-supabase-s3XNS0mn.js',
   '/assets/vendor-icons-DJUOqWDh.js',
-  '/assets/partnerSync-DtO3R-90.js',
+  '/assets/partnerSync-CS-Poa4I.js',
   '/assets/bundler-CAqM1klx.js',
   '/assets/index-CnVcA7cQ.css'
 ]

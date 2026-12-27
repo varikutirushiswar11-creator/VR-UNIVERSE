@@ -7,7 +7,9 @@ import {
   getDownloadedIds,
   clearAllOfflineMedia,
   requestPersistentStorage,
-  getStorageUsage
+  getStorageUsage,
+  setOfflineNamespace,
+  clearOfflineNamespace
 } from '../offlineStorage.js'
 
 class DownloadManager {
@@ -36,6 +38,29 @@ class DownloadManager {
       console.warn('[DownloadManager] Init error:', e)
     }
     return this.downloadedIds
+  }
+
+  // Reset and re-scope DownloadManager when user logs out or switches accounts
+  async resetForAccountSwitch(userId = null, spaceId = null) {
+    for (const entry of this.activeDownloads.values()) {
+      try { entry.controller?.abort?.() } catch {}
+    }
+    this.activeDownloads.clear()
+    this.queue = []
+    this.downloadedIds = new Set()
+    this.completedBatch = 0
+    this.totalBatch = 0
+    this.isPaused = false
+    this.isProcessing = false
+    this.initialized = false
+
+    if (userId) {
+      setOfflineNamespace(userId, spaceId)
+      await this.init()
+    } else {
+      clearOfflineNamespace()
+      this.notify()
+    }
   }
 
   // Subscribe to download events and progress

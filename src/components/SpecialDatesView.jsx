@@ -14,9 +14,15 @@ export function SpecialDatesView({
   onAddSpecialDate,
   onDeleteSpecialDate
 }) {
+  const userScopeId = currentUser?.id || currentUser?.uid || 'anon'
+  const scopedDatesKey = `our_universe_special_dates__u_${String(userScopeId).replace(/[^a-zA-Z0-9_-]/g, '_')}_${spaceId || 'default'}`
+  const scopedStartKey = `our_universe_relationship_start__u_${String(userScopeId).replace(/[^a-zA-Z0-9_-]/g, '_')}_${spaceId || 'default'}`
+  const scopedAnnivKey = `our_universe_anniversary_date__u_${String(userScopeId).replace(/[^a-zA-Z0-9_-]/g, '_')}_${spaceId || 'default'}`
+
   const [internalDates, setInternalDates] = useState(() => {
     try {
-      const saved = localStorage.getItem('our_universe_special_dates')
+      if (!spaceId || userScopeId === 'anon') return []
+      const saved = localStorage.getItem(scopedDatesKey)
       return saved ? JSON.parse(saved) : [
         { id: 'date-1', title: 'First Day We Met', date: '2025-01-01', icon: '💍', category: 'anniversary' },
         { id: 'date-2', title: 'Our Sweet Anniversary', date: '2025-10-24', icon: '🎂', category: 'milestone' }
@@ -25,6 +31,22 @@ export function SpecialDatesView({
       return []
     }
   })
+
+  useEffect(() => {
+    if (!spaceId || userScopeId === 'anon') {
+      setInternalDates([])
+      return
+    }
+    try {
+      const saved = localStorage.getItem(scopedDatesKey)
+      setInternalDates(saved ? JSON.parse(saved) : [
+        { id: 'date-1', title: 'First Day We Met', date: '2025-01-01', icon: '💍', category: 'anniversary' },
+        { id: 'date-2', title: 'Our Sweet Anniversary', date: '2025-10-24', icon: '🎂', category: 'milestone' }
+      ])
+    } catch {
+      setInternalDates([])
+    }
+  }, [scopedDatesKey, spaceId, userScopeId])
 
   // Sync from Supabase on mount
   useEffect(() => {
@@ -43,7 +65,7 @@ export function SpecialDatesView({
             data.forEach(d => map.set(d.id, d))
             prev.forEach(d => { if (!map.has(d.id)) map.set(d.id, d) })
             const merged = Array.from(map.values())
-            try { localStorage.setItem('our_universe_special_dates', JSON.stringify(merged)) } catch {}
+            try { localStorage.setItem(scopedDatesKey, JSON.stringify(merged)) } catch {}
             return merged
           })
         }
@@ -54,11 +76,11 @@ export function SpecialDatesView({
   }, [spaceId])
 
   const [relStart, setRelStart] = useState(() => {
-    return propStart || localStorage.getItem('our_universe_relationship_start') || '2025-01-01'
+    return propStart || localStorage.getItem(scopedStartKey) || '2025-01-01'
   })
 
   const [anniv, setAnniv] = useState(() => {
-    return propAnniv || localStorage.getItem('our_universe_anniversary_date') || '2025-10-24'
+    return propAnniv || localStorage.getItem(scopedAnnivKey) || '2025-10-24'
   })
 
   const dates = propDates || internalDates
@@ -98,19 +120,24 @@ export function SpecialDatesView({
       }
       setInternalDates(prev => {
         const next = [newD, ...prev]
-        try { localStorage.setItem('our_universe_special_dates', JSON.stringify(next)) } catch {}
+        try { localStorage.setItem(scopedDatesKey, JSON.stringify(next)) } catch {}
         return next
       })
 
       // Supabase cloud insertion
       if (configured && supabase && spaceId) {
-        supabase.from('special_dates').insert({
-          id: newD.id,
-          space_id: spaceId,
-          title: cleanTitle,
-          date: dateVal,
-          icon,
-          category
+        supabase.auth.getUser().then(({ data }) => {
+          const authUid = data?.user?.id || currentUser?.auth_user_id || currentUser?.id
+          if (!authUid) return
+          supabase.from('special_dates').insert({
+            id: newD.id,
+            space_id: spaceId,
+            user_id: authUid,
+            title: cleanTitle,
+            date: dateVal,
+            icon,
+            category
+          }).catch(() => {})
         }).catch(() => {})
       }
     }
@@ -125,7 +152,7 @@ export function SpecialDatesView({
     } else {
       setInternalDates(prev => {
         const next = prev.filter(d => d.id !== id)
-        try { localStorage.setItem('our_universe_special_dates', JSON.stringify(next)) } catch {}
+        try { localStorage.setItem(scopedDatesKey, JSON.stringify(next)) } catch {}
         return next
       })
 
@@ -141,8 +168,8 @@ export function SpecialDatesView({
     setRelStart(tempStart)
     setAnniv(tempAnniv)
     try {
-      localStorage.setItem('our_universe_relationship_start', tempStart)
-      localStorage.setItem('our_universe_anniversary_date', tempAnniv)
+      localStorage.setItem(scopedStartKey, tempStart)
+      localStorage.setItem(scopedAnnivKey, tempAnniv)
     } catch {}
     if (onSaveRelationshipDates) {
       onSaveRelationshipDates({ relationshipStartDate: tempStart, anniversaryDate: tempAnniv })

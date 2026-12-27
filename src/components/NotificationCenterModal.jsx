@@ -9,9 +9,11 @@ export function NotificationCenterModal({
   onMarkAllAsRead,
   spaceId
 }) {
+  const scopedNotifKey = `our_universe_notifications_${spaceId || 'default'}`
   const [internalNotifs, setInternalNotifs] = useState(() => {
     try {
-      const saved = localStorage.getItem('our_universe_notifications')
+      if (!spaceId) return []
+      const saved = localStorage.getItem(scopedNotifKey)
       return saved ? JSON.parse(saved) : [
         {
           id: 'notif-1',
@@ -48,7 +50,7 @@ export function NotificationCenterModal({
     } else {
       setInternalNotifs(prev => {
         const next = prev.map(n => ({ ...n, read: true }))
-        try { localStorage.setItem('our_universe_notifications', JSON.stringify(next)) } catch {}
+        try { localStorage.setItem(scopedNotifKey, JSON.stringify(next)) } catch {}
         return next
       })
     }

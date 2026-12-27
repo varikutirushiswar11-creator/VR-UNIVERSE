@@ -29,8 +29,10 @@ import {
   localOtpSecondsLeft,
   clearLocalOtp
 } from './services/localOtp.js'
-import { saveOfflineMedia, getAllOfflineMedia, getPendingSyncMedia, updateSyncStatus, deleteOfflineMedia, updateOfflineMeta, getOfflineMedia } from './offlineStorage'
+import { saveOfflineMedia, getAllOfflineMedia, getPendingSyncMedia, updateSyncStatus, deleteOfflineMedia, updateOfflineMeta, getOfflineMedia, setOfflineNamespace, clearOfflineNamespace } from './offlineStorage'
 import { downloadManager } from './services/downloadManager.js'
+import { storageAdapter } from './services/storageAdapter.js'
+import { PARTNERSHIP_STATUS, getScopedStorageKey, clearSessionLocalCaches } from './services/security.js'
 import { DownloadProgressBanner } from './components/DownloadProgressBanner.jsx'
 import { LazyMediaTile } from './components/LazyMediaTile.jsx'
 import { sliceTimelineGroupsByItemLimit } from './services/timelinePagination.js'
@@ -533,45 +535,11 @@ export default function App() {
       if (savedUser) {
         const u = JSON.parse(savedUser)
         const userObj = u?.user || u
-        const canonPhone = userObj?.phone ? getCanonicalPhone(userObj.phone) : ''
-
-        // Owner (9652466818) and partner (7287868393) share space_usr_1792911976424
-        if (canonPhone === '9652466818' || canonPhone === '7287868393') {
-          return {
-            id: 'space_usr_1792911976424',
-            name: 'Our Little Universe',
-            invite_code: 'VR-6818WW',
-            theme_key: 'rose',
-            owner_phone: '9652466818',
-            created_at: '2026-10-26T04:43:27.375657+00:00'
-          }
-        }
-
         const activeSaved = localStorage.getItem('our_universe_active_space')
-        if (activeSaved) {
+        if (activeSaved && userObj?.id) {
           const parsed = JSON.parse(activeSaved)
-          const spaceMap = JSON.parse(localStorage.getItem('our_universe_user_space') || '{}')
-          const mappedSpaceId = userObj?.id ? spaceMap[userObj.id] : null
-          // Security check: Use activeSaved if owned by this phone, joined by this phone, or mapped to this user
-          if (
-            parsed &&
-            (parsed.owner_phone === userObj?.phone ||
-              parsed.id === `space_${canonPhone}` ||
-              parsed.joined_by_phone === canonPhone ||
-              (mappedSpaceId && parsed.id === mappedSpaceId))
-          ) {
+          if (parsed && (parsed.owner_auth_id === userObj.id || parsed.owner_id === userObj.id || parsed.authorized_user_id === userObj.id)) {
             return parsed
-          }
-        }
-
-        if (canonPhone) {
-          return {
-            id: 'space_' + canonPhone,
-            name: 'Our Little Universe',
-            invite_code: generateUniqueInviteCode(canonPhone),
-            theme_key: 'rose',
-            owner_phone: userObj.phone,
-            created_at: new Date().toISOString()
           }
         }
       }
@@ -582,28 +550,29 @@ export default function App() {
   const [members, setMembers] = useState([])
   const [albums, setAlbums] = useState(() => {
     try {
-      const saved = localStorage.getItem('our_universe_albums')
-      const parsed = saved ? JSON.parse(saved) : null
-      return (parsed && parsed.length > 0) ? parsed : DEFAULT_ALBUMS
-    } catch {
-      return DEFAULT_ALBUMS
-    }
+      const savedUser = localStorage.getItem('our_universe_current_user')
+      const activeSaved = localStorage.getItem('our_universe_active_space')
+      if (savedUser && activeSaved) {
+        const u = JSON.parse(savedUser)?.user
+        const sp = JSON.parse(activeSaved)
+        if (u?.id && sp?.id) {
+          const saved = localStorage.getItem(getScopedStorageKey('our_universe_albums', u.id, sp.id))
+          const parsed = saved ? JSON.parse(saved) : null
+          if (parsed && parsed.length > 0) return parsed
+        }
+      }
+    } catch {}
+    return DEFAULT_ALBUMS
   })
   const [memories, setMemories] = useState(() => {
     try {
       const savedUser = localStorage.getItem('our_universe_current_user')
-      if (savedUser) {
-        const u = JSON.parse(savedUser)
-        const userObj = u?.user || u
-        const canonPhone = userObj?.phone ? getCanonicalPhone(userObj.phone) : ''
-
-        // Owner (9652466818) and partner (7287868393) load their memories
-        if (canonPhone === '9652466818' || canonPhone === '7287868393') {
-          const savedMem = localStorage.getItem('our_universe_memories_space_usr_1792911976424') || localStorage.getItem('our_universe_memories')
-          const parsed = savedMem ? JSON.parse(savedMem) : null
-          if (parsed && Array.isArray(parsed) && parsed.length > 0) return parsed
-        } else if (canonPhone) {
-          const savedMem = localStorage.getItem(`our_universe_memories_space_${canonPhone}`)
+      const activeSaved = localStorage.getItem('our_universe_active_space')
+      if (savedUser && activeSaved) {
+        const u = JSON.parse(savedUser)?.user
+        const sp = JSON.parse(activeSaved)
+        if (u?.id && sp?.id) {
+          const savedMem = localStorage.getItem(getScopedStorageKey('our_universe_memories', u.id, sp.id))
           const parsed = savedMem ? JSON.parse(savedMem) : null
           if (parsed && Array.isArray(parsed)) return parsed
         }
@@ -1166,11 +1135,11 @@ export default function App() {
         upsert: true
       })
       if (!upErr) {
-        const publicUrl = supabase.storage.from('memories').getPublicUrl(storagePath).data.publicUrl
+        const signedMediaUrl = await storageAdapter.getSignedMediaUrl(storagePath)
         if (chatServiceRef.current) {
           const msg = await chatServiceRef.current.sendMessage({
             content: '',
-            mediaUrl: publicUrl,
+            mediaUrl: signedMediaUrl,
             mediaType: 'image'
           })
           if (msg) setChatMessages(prev => [...prev, msg])
@@ -1621,10 +1590,10 @@ export default function App() {
           const item = payload.new
           if (!item || !item.id) return
 
-          const publicUrl = supabase.storage.from('memories').getPublicUrl(item.storage_path).data.publicUrl
+          const signedMediaUrl = await storageAdapter.getSignedMediaUrl(item.storage_path)
           const memoryItem = {
             ...item,
-            signedUrl: publicUrl
+            signedUrl: signedMediaUrl
           }
 
           setMemories((prev) => {
@@ -1642,7 +1611,7 @@ export default function App() {
               return String(dateB).localeCompare(String(dateA))
             })
             try {
-              localStorage.setItem('our_universe_memories', JSON.stringify(nextList))
+              localStorage.setItem(getScopedStorageKey('our_universe_memories', session?.user?.id, spaceId), JSON.stringify(nextList))
             } catch {}
 
             // Instant high-visibility notification toast on INSERT
@@ -1658,9 +1627,10 @@ export default function App() {
                   read: false,
                   created_at: new Date().toISOString()
                 }
-                const raw = localStorage.getItem('our_universe_notifications')
+                const notifKey = `our_universe_notifications_${spaceId}`
+                const raw = localStorage.getItem(notifKey)
                 const list = raw ? JSON.parse(raw) : []
-                localStorage.setItem('our_universe_notifications', JSON.stringify([notif, ...list]))
+                localStorage.setItem(notifKey, JSON.stringify([notif, ...list]))
               } catch {}
             }
             return nextList
@@ -1747,6 +1717,8 @@ export default function App() {
           .limit(2000)
 
         if (!error && latestMem && latestMem.length > 0) {
+          const pathsToSign = latestMem.map(m => m.storage_path).filter(Boolean)
+          const signedMap = await storageAdapter.getSignedMediaUrlsBatch(pathsToSign)
           setMemories((current) => {
             let hasChanged = false
             const map = new Map(current.map((c) => [c.id, c]))
@@ -1756,7 +1728,7 @@ export default function App() {
                 hasChanged = true
                 map.set(m.id, {
                   ...m,
-                  signedUrl: supabase.storage.from('memories').getPublicUrl(m.storage_path).data.publicUrl
+                  signedUrl: signedMap.get(m.storage_path) || ''
                 })
               } else if (existing.album_id !== m.album_id || existing.captured_at !== m.captured_at) {
                 hasChanged = true
@@ -1994,40 +1966,37 @@ export default function App() {
       const canonPhone = session?.user?.phone ? getCanonicalPhone(session.user.phone) : ''
       const spaceCode = space?.invite_code || session?.user?.invite_code || generateUniqueInviteCode(canonPhone || 'guest')
 
-      // 1. Ensure space exists in Supabase
+      const { data: authData } = await supabase.auth.getUser()
+      const authUid = authData?.user?.id || session?.user?.id
+      if (!authUid) {
+        console.warn('Cloud sync skipped: no authenticated auth.uid()')
+        return
+      }
+
+      // 1. Ensure space exists in Supabase under authenticated owner
       try {
         await supabase.from('spaces').upsert({
           id: targetSpaceId,
           name: space?.name || 'Our Little Universe',
           invite_code: spaceCode,
           theme_key: space?.theme_key || 'rose',
-          owner_id: session?.user?.id || 'owner',
+          owner_id: authUid,
+          owner_auth_id: authUid,
           owner_phone: session?.user?.phone || canonPhone
         })
       } catch (spErr) {
         console.warn('Cloud space upsert notice:', spErr)
       }
 
-      // Ensure space_members connects both owner and partner permanently ONLY for their couple space
-      if (targetSpaceId === 'space_usr_1792911976424' || canonPhone === '9652466818' || canonPhone === '7287868393') {
-        try {
-          await supabase.from('space_members').upsert([
-            { space_id: targetSpaceId, user_id: 'usr_1792947524703', phone: '9652466818', role: 'owner' },
-            { space_id: targetSpaceId, user_id: 'usr_1792999296946', phone: '7287868393', role: 'partner' }
-          ])
-        } catch (smErr) {
-          console.warn('Space members upsert notice:', smErr)
-        }
-      } else if (canonPhone) {
-        try {
-          await supabase.from('space_members').upsert({
-            space_id: targetSpaceId,
-            user_id: session?.user?.id || ('usr_' + Date.now()),
-            phone: session?.user?.phone || canonPhone,
-            role: 'owner'
-          })
-        } catch {}
-      }
+      try {
+        await supabase.from('space_members').upsert({
+          space_id: targetSpaceId,
+          user_id: authUid,
+          auth_user_id: authUid,
+          phone: session?.user?.phone || canonPhone || authUid,
+          role: 'owner'
+        })
+      } catch {}
 
       // 2. Ensure all 6 albums exist in Supabase
       const allAlbumsToSync = (albums && albums.length > 0) ? albums : DEFAULT_ALBUMS
@@ -2036,6 +2005,7 @@ export default function App() {
           await supabase.from('albums').upsert({
             id: alb.id,
             space_id: targetSpaceId,
+            user_id: authUid,
             name: alb.name,
             icon: alb.icon || '♡',
             description: alb.description || 'A chapter of your story'
@@ -2059,6 +2029,7 @@ export default function App() {
         return {
           id: item.id,
           space_id: targetSpaceId,
+          user_id: authUid,
           album_id: albumId,
           file_name: item.file_name || cleanFilename,
           title: item.title || item.file_name || cleanFilename,
@@ -2162,13 +2133,14 @@ export default function App() {
       setCloudSyncProgress({ active: false, current: itemsToUpload.length, total: itemsToUpload.length, percent: 100 })
       setNotice(`✨ All ${allLocal.length} memories & 6 chapters are safely in the cloud! Your partner has instant access to all photos & videos.`)
 
-      // Refresh memories state with newly uploaded cloud public URLs
+      // Refresh memories state with newly signed private cloud URLs
       try {
         const { data: refreshedMem } = await supabase.from('memories').select('*').eq('space_id', targetSpaceId).neq('media_type', 'chat_msg').neq('media_type', 'love_note').range(0, 1999)
         if (refreshedMem && refreshedMem.length > 0) {
+          const signedMap = await storageAdapter.getSignedMediaUrlsBatch(refreshedMem.map(m => m.storage_path).filter(Boolean))
           const freshMapped = refreshedMem.map(m => ({
             ...m,
-            signedUrl: supabase.storage.from('memories').getPublicUrl(m.storage_path).data.publicUrl
+            signedUrl: signedMap.get(m.storage_path) || ''
           }))
           setMemories(prev => {
             const map = new Map(prev.map(p => [p.id, p]))
@@ -2227,13 +2199,26 @@ export default function App() {
     }).catch(() => setAuthLoading(false))
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === 'SIGNED_OUT') {
+        clearSessionLocalCaches()
+        clearOfflineNamespace()
+        storageAdapter.clearSignedUrlCache()
+        downloadManager.resetForAccountSwitch(null, null)
+        setSession(null)
+        setSpace(null)
+        setMemories([])
+        setAlbums(DEFAULT_ALBUMS)
+        setMembers([])
+        return
+      }
       if (event === 'SIGNED_IN' && s?.user) {
         const saved = localStorage.getItem('our_universe_current_user')
-        if (!saved) {
+        const savedUid = saved ? JSON.parse(saved)?.user?.id : null
+        if (!saved || savedUid !== s.user.id) {
           const metaPhone = s.user.user_metadata?.phone
           const sessEmail = s.user.email
-          const idKey = metaPhone || sessEmail || s.user.phone
-          if (idKey) completeUserLogin(idKey, sessEmail || '')
+          const idKey = metaPhone || sessEmail || s.user.phone || s.user.id
+          if (idKey) completeUserLogin(idKey, sessEmail || '', s.user.id)
         }
       }
     })
@@ -2241,21 +2226,21 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (configured && session) {
-      loadWorkspace(session, space)
-      // Auto-sync account credentials to Supabase Cloud so other devices can sign in immediately
-      if (session?.user?.phone && session?.user?.password) {
-        const u = session.user
-        const code = u.invite_code || generateUniqueInviteCode(u.phone)
-        supabase.from('users').upsert({
-          id: u.id || ('usr_' + Date.now()),
-          phone: u.phone,
-          password: u.password,
-          invite_code: code
-        }).then(null, () => {})
-      }
+    const uid = session?.user?.id
+    if (uid) {
+      setOfflineNamespace(uid, space?.id || null)
+      downloadManager.resetForAccountSwitch(uid, space?.id || null)
+    } else {
+      clearOfflineNamespace()
+      downloadManager.resetForAccountSwitch(null, null)
     }
-  }, [session?.user?.id, session?.user?.password])
+  }, [session?.user?.id, space?.id])
+
+  useEffect(() => {
+    if (configured && session?.user?.id) {
+      loadWorkspace(session, space)
+    }
+  }, [session?.user?.id])
 
 
   // Base list of memories for current active album (strictly descending date-wise)
@@ -2828,71 +2813,56 @@ export default function App() {
     setIsPlaying(!isPlaying)
   }
 
-  async function completeUserLogin(matchedOrPhone, optionalEmail = '') {
-    let users = getSavedUsers()
-    let matched = (typeof matchedOrPhone === 'object' && matchedOrPhone !== null) ? matchedOrPhone : null
+  async function completeUserLogin(matchedOrPhone, optionalEmail = '', explicitAuthUid = null) {
+    // 1. Immediately wipe any prior user's in-memory state, subscriptions, and caches
+    try {
+      storageAdapter.clearSignedUrlCache()
+      if (configured && supabase) supabase.removeAllChannels()
+    } catch {}
+    setMemories([])
+    setAlbums(DEFAULT_ALBUMS)
+    setSpace(null)
+    setMembers([])
+    setActiveAlbumView(null)
+
+    let matched = (typeof matchedOrPhone === 'object' && matchedOrPhone !== null) ? { ...matchedOrPhone } : null
     const targetPhone = matched ? matched.phone : String(matchedOrPhone || '').trim()
     const cleanOptionalEmail = String(optionalEmail || '').trim().toLowerCase()
     const isEmailInput = targetPhone.includes('@')
-    const cleanCanon = resolveAccountKey(targetPhone)
 
-    if (!matched) {
-      matched = findUserByIdentifier(users, targetPhone) || (cleanOptionalEmail ? findUserByIdentifier(users, cleanOptionalEmail) : null)
-      if (!matched && configured && supabase) {
-        try {
-          const { data: cloudUsers } = await supabase.from('users').select('*')
-          if (cloudUsers && cloudUsers.length > 0) {
-            matched = findUserByIdentifier(cloudUsers, targetPhone) || (cleanOptionalEmail ? findUserByIdentifier(cloudUsers, cleanOptionalEmail) : null)
-            if (matched) {
-              if (cleanOptionalEmail && !matched.email) matched.email = cleanOptionalEmail
-              users.push(matched)
-              localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
-            }
-          }
-        } catch (fErr) {
-          console.warn('Cloud user query warning:', fErr)
+    let resolvedAuthUid = explicitAuthUid || matched?.auth_user_id || matched?.id || null
+    if (configured && supabase && (!resolvedAuthUid || !/^[0-9a-f-]{36}$/i.test(String(resolvedAuthUid)))) {
+      try {
+        const { data: authUserRes } = await supabase.auth.getUser()
+        if (authUserRes?.user?.id) {
+          resolvedAuthUid = authUserRes.user.id
         }
-      }
+      } catch {}
     }
-
-    const finalCanon = matched ? resolveAccountKey(matched.phone) : cleanCanon
-    const isPrimaryCouple = finalCanon === '9652466818' || finalCanon === '7287868393'
 
     if (!matched) {
       matched = {
-        id: isPrimaryCouple ? (finalCanon === '9652466818' ? 'usr_1792911976424' : 'usr_1792911976425') : ('usr_' + Date.now()),
-        phone: isEmailInput && finalCanon === '9652466818' ? '9652466818' : targetPhone,
+        id: resolvedAuthUid || ('usr_' + Date.now()),
+        auth_user_id: resolvedAuthUid || null,
+        phone: targetPhone,
         email: cleanOptionalEmail || (isEmailInput ? targetPhone.toLowerCase() : ''),
-        password: '',
-        invite_code: generateUniqueInviteCode(finalCanon || targetPhone),
+        invite_code: generateUniqueInviteCode(targetPhone),
         createdAt: new Date().toISOString()
       }
-      users.push(matched)
-      localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
-    } else if (cleanOptionalEmail && !matched.email) {
-      matched.email = cleanOptionalEmail
-      users = users.map(u => (u.id === matched.id ? { ...u, email: cleanOptionalEmail } : u))
-      localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
+    } else if (resolvedAuthUid) {
+      matched.id = resolvedAuthUid
+      matched.auth_user_id = resolvedAuthUid
     }
 
-    // Ensure matched user has their permanent unique invite code
-    if (!matched.invite_code) {
-      matched.invite_code = generateUniqueInviteCode(matched.phone)
-      localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
-    }
+    // Never persist plaintext passwords in browser session storage
+    const safeUser = { ...matched }
+    delete safeUser.password
 
-    // Upsert into Supabase Cloud (uses strict public.users schema columns)
-    if (configured && supabase) {
-      supabase.from('users').upsert({
-        id: matched.id,
-        phone: matched.phone,
-        password: matched.password || '',
-        invite_code: matched.invite_code
-      }).then(null, () => {})
-    }
+    setOfflineNamespace(safeUser.id, null)
+    await downloadManager.resetForAccountSwitch(safeUser.id, null)
 
-    localStorage.setItem('our_universe_current_user', JSON.stringify({ user: matched }))
-    setSession({ user: matched })
+    localStorage.setItem('our_universe_current_user', JSON.stringify({ user: safeUser }))
+    setSession({ user: safeUser })
     setAuthBusy(false)
     setAuthStep('done')
     setAuthError('')
@@ -2904,70 +2874,91 @@ export default function App() {
     setConfirmPassword('')
     setShownLocalOtp('')
 
+    if (configured && supabase && safeUser.id && /^[0-9a-f-]{36}$/i.test(String(safeUser.id))) {
+      supabase.from('profiles').upsert({
+        id: safeUser.id,
+        email: safeUser.email || null,
+        phone: safeUser.phone || null,
+        display_name: safeUser.name || (safeUser.email ? safeUser.email.split('@')[0] : safeUser.phone) || 'Love'
+      }).then(null, () => {})
+    }
+
     let targetSpace = null
 
-    if (isPrimaryCouple) {
-      targetSpace = {
-        id: 'space_usr_1792911976424',
-        name: 'Our Little Universe',
-        invite_code: 'VR-6818WW',
-        theme_key: 'rose',
-        owner_phone: '9652466818',
-        created_at: '2026-10-26T04:43:27.375657+00:00'
-      }
-    } else if (configured && supabase) {
+    if (configured && supabase && safeUser.id && /^[0-9a-f-]{36}$/i.test(String(safeUser.id))) {
       try {
-        const { data: memberRows } = await supabase.from('space_members').select('space_id').eq('phone', cleanCanon)
-        if (memberRows && memberRows.length > 0) {
-          const { data: sharedSpace } = await supabase.from('spaces').select('*').eq('id', memberRows[0].space_id).maybeSingle()
-          if (sharedSpace) targetSpace = sharedSpace
-        }
-        if (!targetSpace) {
-          const { data: cPhoneSpace } = await supabase.from('spaces').select('*').eq('owner_phone', matched.phone).maybeSingle()
-          if (cPhoneSpace) targetSpace = cPhoneSpace
+        // Resolve space strictly by owner_auth_id OR verified accepted partnership
+        const { data: ownedSpace } = await supabase
+          .from('spaces')
+          .select('*')
+          .eq('owner_auth_id', safeUser.id)
+          .eq('quarantined', false)
+          .order('created_at', { ascending: true })
+          .limit(1)
+          .maybeSingle()
+
+        if (ownedSpace) {
+          targetSpace = ownedSpace
+        } else {
+          const { data: activePartnership } = await supabase
+            .from('partnerships')
+            .select('space_id')
+            .eq('invitation_status', PARTNERSHIP_STATUS.ACCEPTED)
+            .is('revoked_at', null)
+            .or(`user_a_id.eq.${safeUser.id},user_b_id.eq.${safeUser.id}`)
+            .limit(1)
+            .maybeSingle()
+
+          if (activePartnership?.space_id) {
+            const { data: partnerSpace } = await supabase
+              .from('spaces')
+              .select('*')
+              .eq('id', activePartnership.space_id)
+              .eq('quarantined', false)
+              .maybeSingle()
+            if (partnerSpace) targetSpace = partnerSpace
+          }
         }
       } catch {}
     }
 
     if (!targetSpace) {
-      const userSpaceId = 'space_' + cleanCanon
+      const userSpaceId = 'space_' + safeUser.id
       targetSpace = {
         id: userSpaceId,
         name: 'Our Little Universe',
-        invite_code: matched.invite_code,
+        invite_code: safeUser.invite_code || generateUniqueInviteCode(safeUser.phone || safeUser.id),
         theme_key: 'rose',
-        owner_id: matched.id,
-        owner_phone: matched.phone,
-        created_at: matched.createdAt || new Date().toISOString()
+        owner_id: safeUser.id,
+        owner_auth_id: /^[0-9a-f-]{36}$/i.test(String(safeUser.id)) ? safeUser.id : null,
+        owner_phone: safeUser.phone,
+        quarantined: false,
+        created_at: safeUser.createdAt || new Date().toISOString()
       }
-      if (configured && supabase) {
+      if (configured && supabase && targetSpace.owner_auth_id) {
         supabase.from('spaces').upsert(targetSpace).then(null, () => {})
         supabase.from('space_members').upsert({
           space_id: targetSpace.id,
-          user_id: matched.id,
-          phone: matched.phone,
+          user_id: safeUser.id,
+          auth_user_id: safeUser.id,
+          phone: safeUser.phone || safeUser.email || safeUser.id,
           role: 'owner'
         }).then(null, () => {})
       }
     }
 
-    const spaces = JSON.parse(localStorage.getItem('our_universe_spaces') || '{}')
-    const spaceMap = JSON.parse(localStorage.getItem('our_universe_user_space') || '{}')
-    spaces[targetSpace.id] = targetSpace
-    spaceMap[matched.id] = targetSpace.id
-    localStorage.setItem('our_universe_spaces', JSON.stringify(spaces))
-    localStorage.setItem('our_universe_user_space', JSON.stringify(spaceMap))
-    localStorage.setItem('our_universe_active_space', JSON.stringify(targetSpace))
+    const authorizedSpace = { ...targetSpace, authorized_user_id: safeUser.id }
+    setOfflineNamespace(safeUser.id, authorizedSpace.id)
+    await downloadManager.resetForAccountSwitch(safeUser.id, authorizedSpace.id)
 
-    setSpace(targetSpace)
+    try {
+      localStorage.setItem('our_universe_active_space', JSON.stringify(authorizedSpace))
+    } catch {}
+
+    setSpace(authorizedSpace)
     setMembers([
-      { user_id: matched.id, phone: matched.phone, role: 'owner', joined_at: new Date().toISOString() }
+      { user_id: safeUser.id, auth_user_id: safeUser.id, phone: safeUser.phone, role: 'owner', joined_at: new Date().toISOString() }
     ])
-
-    if (!isPrimaryCouple) {
-      setMemories([])
-      try { localStorage.removeItem('our_universe_memories') } catch {}
-    }
 
     setShowWelcome(false)
     setNotice('Signed in! Welcome back to our universe ♡')
@@ -3169,15 +3160,7 @@ export default function App() {
 
       try {
         const users = getSavedUsers()
-        let existing = findUserByIdentifier(users, canonPhone) || findUserByIdentifier(users, rawEmail)
-        if (!existing && configured && supabase) {
-          try {
-            const { data: cloudUsers } = await supabase.from('users').select('id, phone')
-            if (cloudUsers && cloudUsers.length > 0) {
-              existing = findUserByIdentifier(cloudUsers, canonPhone) || findUserByIdentifier(cloudUsers, rawEmail)
-            }
-          } catch {}
-        }
+        const existing = findUserByIdentifier(users, canonPhone) || findUserByIdentifier(users, rawEmail)
         if (existing) {
           setAuthError('This mobile number or email is already registered! Switch to Sign In to log in.')
           return
@@ -3297,23 +3280,33 @@ export default function App() {
       localStorage.setItem('our_universe_seeded', 'true')
       localStorage.setItem('our_universe_current_user', JSON.stringify({ user }))
 
-      // Save user & TOTP metadata to Supabase Cloud
-      if (configured && supabase) {
+      // Register real Supabase Auth user (assigns verified auth.uid()) & store profile
+      let realAuthUid = user.id
+      if (configured && supabase && cleanEmail) {
         try {
-          await supabase.from('users').upsert({
-            id: user.id,
+          const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
+            email: cleanEmail,
+            password,
+            options: {
+              data: {
+                phone: cleanPhone,
+                display_name: cleanPhone
+              }
+            }
+          })
+          if (!signUpErr && signUpData?.user?.id) {
+            realAuthUid = signUpData.user.id
+            user.id = realAuthUid
+            user.auth_user_id = realAuthUid
+          }
+          await supabase.from('profiles').upsert({
+            id: realAuthUid,
             phone: cleanPhone,
-            password: password,
-            invite_code: uniqueInviteCode
+            email: cleanEmail,
+            display_name: cleanPhone
           })
           if (activeTotpSecret) {
             await saveTotpRecordToCloud(supabase, cleanPhone, activeTotpSecret, cleanEmail)
-          }
-          if (cleanEmail) {
-            await syncSupabasePhoneMetadata(supabase, cleanEmail, cleanPhone, {
-              invite_code: uniqueInviteCode,
-              user_id: user.id
-            })
           }
         } catch (uCloudErr) {
           console.warn('Cloud user save warning:', uCloudErr)
@@ -3415,51 +3408,35 @@ export default function App() {
     setAuthBusy(true)
 
     try {
-      let users = getSavedUsers()
-      let matched = findUserByIdentifier(users, cleanInput)
-
-      // Check Cloud users table across all devices (matches with/without country code, spaces, leading 0)
-      if (!matched && configured && supabase) {
-        try {
-          const { data: cloudUsers } = await supabase.from('users').select('*')
-          if (cloudUsers && cloudUsers.length > 0) {
-            matched = findUserByIdentifier(cloudUsers, cleanInput)
-            if (matched) {
-              users.push(matched)
-              localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
-            }
-          }
-        } catch (fErr) {
-          console.warn('Cloud user query warning:', fErr)
+      // Authenticate via Supabase Auth when configured (never query public.users table)
+      if (configured && supabase && isValidEmail(cleanInput)) {
+        const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
+          email: cleanInput.toLowerCase(),
+          password: activePass
+        })
+        if (authErr || !authData?.user) {
+          setAuthError(authErr?.message || 'Incorrect email or password.')
+          setAuthBusy(false)
+          return
         }
-      }
-
-      if (!matched) {
-        setAuthError('No account found with this mobile number or email. Tap "Create Journey" to register.')
-        setAuthBusy(false)
+        await completeUserLogin(
+          {
+            id: authData.user.id,
+            auth_user_id: authData.user.id,
+            phone: authData.user.user_metadata?.phone || cleanInput.toLowerCase(),
+            email: authData.user.email
+          },
+          authData.user.email,
+          authData.user.id
+        )
         return
       }
 
-      // If local password doesn't match, re-check the cloud for the latest password
-      if (matched.password !== activePass && configured && supabase) {
-        try {
-          const { data: cloudUsers } = await supabase.from('users').select('*')
-          if (cloudUsers && cloudUsers.length > 0) {
-            const cloudMatch = findUserByIdentifier(cloudUsers, cleanInput)
-            if (cloudMatch && cloudMatch.password === activePass) {
-              // Cloud has the correct password — update local record
-              matched = cloudMatch
-              users = users.map(u => resolveAccountKey(u.phone) === resolveAccountKey(cloudMatch.phone) ? { ...u, password: cloudMatch.password } : u)
-              localStorage.setItem('our_universe_users', JSON.stringify(deduplicateUsers(users)))
-            }
-          }
-        } catch (cErr) {
-          console.warn('Cloud password re-check:', cErr)
-        }
-      }
+      const users = getSavedUsers()
+      const matched = findUserByIdentifier(users, cleanInput)
 
-      if (matched.password !== activePass) {
-        setAuthError('Incorrect password. Please try again.')
+      if (!matched || matched.password !== activePass) {
+        setAuthError('Invalid credentials. Please sign in with your registered email and password.')
         setAuthBusy(false)
         return
       }
@@ -3585,12 +3562,7 @@ export default function App() {
 
       if (configured && supabase) {
         try {
-          await supabase.from('users').upsert({
-            id: matched.id,
-            phone: matched.phone,
-            password: p1,
-            invite_code: matched.invite_code
-          })
+          await supabase.auth.updateUser({ password: p1 })
           if (cleanEmail) {
             await syncSupabasePhoneMetadata(supabase, cleanEmail, matched.phone, {
               invite_code: matched.invite_code,
@@ -3612,77 +3584,88 @@ export default function App() {
     if (!supabase || !activeSession) return
     setError('')
     try {
+      const { data: authData } = await supabase.auth.getUser()
       const activeUser = activeSession.user || activeSession
-      const userPhone = activeUser?.phone ? getCanonicalPhone(activeUser.phone) : ''
-      if (!userPhone) return
-
-      const isPrimaryCouple = userPhone === '9652466818' || userPhone === '7287868393'
-
-      // 1. Resolve authorized space strictly for THIS user
-      let spaceRow = overrideSpace || null
-
-      if (isPrimaryCouple) {
-        // Owner (9652466818) and partner (7287868393) space with all 362 memories
-        try {
-          const { data: pSpace } = await supabase.from('spaces').select('*').eq('id', 'space_usr_1792911976424').maybeSingle()
-          spaceRow = pSpace || {
-            id: 'space_usr_1792911976424',
-            name: 'Our Little Universe',
-            invite_code: 'VR-6818WW',
-            theme_key: 'rose',
-            owner_phone: '9652466818',
-            created_at: '2026-10-26T04:43:27.375657+00:00'
-          }
-        } catch {}
-      } else {
-        // Check if this unknown/other user was joined to any space via invite code
-        if (!spaceRow) {
-          try {
-            const { data: memberRows } = await supabase.from('space_members').select('space_id').eq('phone', userPhone)
-            if (memberRows && memberRows.length > 0) {
-              const { data: spByMember } = await supabase.from('spaces').select('*').eq('id', memberRows[0].space_id).maybeSingle()
-              if (spByMember) spaceRow = spByMember
-            }
-          } catch {}
-        }
-
-        // Check if user owns their own personal space
-        if (!spaceRow) {
-          try {
-            const { data: byPhone } = await supabase.from('spaces').select('*').eq('owner_phone', userPhone).maybeSingle()
-            if (byPhone) spaceRow = byPhone
-          } catch {}
-        }
-
-        // If no space exists, create an isolated personal space for this mobile number
-        if (!spaceRow) {
-          const userSpaceId = 'space_' + userPhone
-          const userCode = generateUniqueInviteCode(userPhone)
-          const newPersonalSpace = {
-            id: userSpaceId,
-            name: 'Our Little Universe',
-            invite_code: userCode,
-            theme_key: 'rose',
-            owner_id: activeUser.id || ('usr_' + Date.now()),
-            owner_phone: userPhone,
-            created_at: new Date().toISOString()
-          }
-          try {
-            await supabase.from('spaces').upsert(newPersonalSpace)
-            await supabase.from('space_members').upsert({
-              space_id: userSpaceId,
-              user_id: activeUser.id || ('usr_' + Date.now()),
-              phone: userPhone,
-              role: 'owner'
-            })
-          } catch {}
-          spaceRow = newPersonalSpace
-        }
+      const authUid = authData?.user?.id || activeUser?.auth_user_id || activeUser?.id
+      if (!authUid || !/^[0-9a-f-]{36}$/i.test(String(authUid))) {
+        return
       }
 
-      setSpace(spaceRow)
+      // 1. Resolve authorized space strictly via auth.uid() ownership OR accepted partnership
+      let spaceRow = overrideSpace || null
+
+      if (!spaceRow) {
+        try {
+          const { data: ownedSpace } = await supabase
+            .from('spaces')
+            .select('*')
+            .eq('owner_auth_id', authUid)
+            .eq('quarantined', false)
+            .order('created_at', { ascending: true })
+            .limit(1)
+            .maybeSingle()
+          if (ownedSpace) spaceRow = ownedSpace
+        } catch {}
+      }
+
+      if (!spaceRow) {
+        try {
+          const { data: activePartnership } = await supabase
+            .from('partnerships')
+            .select('space_id')
+            .eq('invitation_status', PARTNERSHIP_STATUS.ACCEPTED)
+            .is('revoked_at', null)
+            .or(`user_a_id.eq.${authUid},user_b_id.eq.${authUid}`)
+            .limit(1)
+            .maybeSingle()
+
+          if (activePartnership?.space_id) {
+            const { data: partnerSpace } = await supabase
+              .from('spaces')
+              .select('*')
+              .eq('id', activePartnership.space_id)
+              .eq('quarantined', false)
+              .maybeSingle()
+            if (partnerSpace) spaceRow = partnerSpace
+          }
+        } catch {}
+      }
+
+      // If no space exists yet for this authenticated user, create an isolated personal space
+      if (!spaceRow) {
+        const userSpaceId = 'space_' + authUid
+        const userCode = generateUniqueInviteCode(activeUser.phone || authUid)
+        const newPersonalSpace = {
+          id: userSpaceId,
+          name: 'Our Little Universe',
+          invite_code: userCode,
+          theme_key: 'rose',
+          owner_id: authUid,
+          owner_auth_id: authUid,
+          owner_phone: activeUser.phone || activeUser.email || authUid,
+          quarantined: false,
+          created_at: new Date().toISOString()
+        }
+        try {
+          await supabase.from('spaces').upsert(newPersonalSpace)
+          await supabase.from('space_members').upsert({
+            space_id: userSpaceId,
+            user_id: authUid,
+            auth_user_id: authUid,
+            phone: activeUser.phone || activeUser.email || authUid,
+            role: 'owner'
+          })
+        } catch {}
+        spaceRow = newPersonalSpace
+      }
+
+      const authorizedSpace = { ...spaceRow, authorized_user_id: authUid }
+      setOfflineNamespace(authUid, authorizedSpace.id)
+      await downloadManager.resetForAccountSwitch(authUid, authorizedSpace.id)
+
+      setSpace(authorizedSpace)
       try {
-        localStorage.setItem('our_universe_active_space', JSON.stringify(spaceRow))
+        localStorage.setItem('our_universe_active_space', JSON.stringify(authorizedSpace))
       } catch {}
 
       // 2. Fetch cloud albums & memories in parallel strictly for spaceRow.id
@@ -3698,17 +3681,16 @@ export default function App() {
         ;(alb || []).forEach(a => albMap.set(a.id, a))
         const finalAlbums = Array.from(albMap.values())
         setAlbums(finalAlbums)
-        try { localStorage.setItem('our_universe_albums', JSON.stringify(finalAlbums)) } catch {}
+        try { localStorage.setItem(getScopedStorageKey('our_universe_albums', authUid, spaceRow.id), JSON.stringify(finalAlbums)) } catch {}
 
-        // 2. RECOVER & MERGE MEMORIES: Strictly scoped to this space
+        // 2. RECOVER & MERGE MEMORIES: Strictly scoped to this authenticated user & space
         const localBlobs = await getAllOfflineMedia()
         const memoryMap = new Map()
 
         // Only include local offline media that belongs to spaceRow.id
         localBlobs.forEach(item => {
           if (!item || !item.id) return
-          const isBelongingToSpace = item.space_id === spaceRow.id || (isPrimaryCouple && spaceRow.id === 'space_usr_1792911976424')
-          if (isBelongingToSpace) {
+          if (item.space_id === spaceRow.id) {
             memoryMap.set(item.id, {
               ...item,
               signedUrl: item.signedUrl || ''
@@ -3716,10 +3698,13 @@ export default function App() {
           }
         })
 
-        // Overlay cloud memories for this space
+        // Overlay cloud memories for this space with short-lived private signed URLs
+        const signedUrlMap = await storageAdapter.getSignedMediaUrlsBatch(
+          (mem || []).map(m => m.storage_path).filter(Boolean)
+        )
         const cloudMapped = (mem || []).map(m => ({
           ...m,
-          signedUrl: supabase.storage.from('memories').getPublicUrl(m.storage_path).data.publicUrl
+          signedUrl: signedUrlMap.get(m.storage_path) || ''
         }))
         cloudMapped.forEach(m => {
           if (m && m.id) {
@@ -3757,8 +3742,7 @@ export default function App() {
 
         setMemories(finalMemories)
         try {
-          localStorage.setItem(`our_universe_memories_${spaceRow.id}`, JSON.stringify(finalMemories))
-          localStorage.setItem('our_universe_memories', JSON.stringify(finalMemories))
+          localStorage.setItem(getScopedStorageKey('our_universe_memories', authUid, spaceRow.id), JSON.stringify(finalMemories))
         } catch {}
       } catch (fetchErr) {
         console.warn('Fetch cloud albums/memories warning:', fetchErr)
@@ -4051,120 +4035,79 @@ export default function App() {
       cleanCode = 'VR-' + cleanCode.slice(2)
     }
 
-    setNotice('Connecting to your universe...')
+    setNotice('Verifying partner invitation...')
 
     if (configured && supabase) {
       try {
-        let foundSpace = null
-        const isNumeric = /^\d{10}$/.test(raw)
-
-        if (isNumeric) {
-          const { data: byPhone } = await supabase.from('spaces').select('*').eq('owner_phone', raw).maybeSingle()
-          if (byPhone) foundSpace = byPhone
-        }
-
-        if (!foundSpace) {
-          const { data: byCode } = await supabase.from('spaces').select('*').ilike('invite_code', cleanCode).maybeSingle()
-          if (byCode) foundSpace = byCode
-        }
-
-        if (!foundSpace && raw !== cleanCode) {
-          const { data: byRaw } = await supabase.from('spaces').select('*').ilike('invite_code', raw).maybeSingle()
-          if (byRaw) foundSpace = byRaw
-        }
-
-        if (foundSpace) {
-          // 1. Immediately persist joined space mapping so refresh/app close never logs it out
-          const userId = session?.user?.id || 'partner'
-          const canonPhone = getCanonicalPhone(session?.user?.phone || '')
-          const persistedSpace = { ...foundSpace, joined_by_phone: canonPhone }
-          const spaceMap = JSON.parse(localStorage.getItem('our_universe_user_space') || '{}')
-          spaceMap[userId] = persistedSpace.id
-          try {
-            localStorage.setItem('our_universe_user_space', JSON.stringify(spaceMap))
-            localStorage.setItem('our_universe_active_space', JSON.stringify(persistedSpace))
-          } catch {}
-          setSpace(persistedSpace)
-
-          if (canonPhone) {
-            supabase.from('space_members').upsert({
-              space_id: persistedSpace.id,
-              user_id: userId,
-              phone: session?.user?.phone || canonPhone,
-              role: persistedSpace.owner_phone === session?.user?.phone ? 'owner' : 'member'
-            }).then(null, () => {})
-          }
-
-          // 2. Fetch all albums & all memories from cloud in parallel
-          const [
-            { data: alb },
-            { data: mem },
-            { data: notes },
-            { data: dates }
-          ] = await Promise.all([
-            supabase.from('albums').select('*').eq('space_id', foundSpace.id).order('created_at', { ascending: true }),
-            supabase.from('memories').select('*').eq('space_id', foundSpace.id).neq('media_type', 'chat_msg').neq('media_type', 'love_note').order('created_at', { ascending: false }).range(0, 1999),
-            supabase.from('love_notes').select('*').eq('space_id', foundSpace.id).order('created_at', { ascending: false }),
-            supabase.from('special_dates').select('*').eq('space_id', foundSpace.id).order('date', { ascending: true })
-          ])
-
-          // Merge albums with default icons so all 6 chapters are guaranteed
-          const albMap = new Map()
-          DEFAULT_ALBUMS.forEach(a => albMap.set(a.id, a))
-          ;(alb || []).forEach(a => albMap.set(a.id, a))
-          const finalAlbums = Array.from(albMap.values())
-          setAlbums(finalAlbums)
-          try { localStorage.setItem('our_universe_albums', JSON.stringify(finalAlbums)) } catch {}
-
-          // Map all cloud memories with storage public URLs
-          let mappedMemories = []
-          if (mem && mem.length > 0) {
-            mappedMemories = mem.map(m => ({
-              ...m,
-              signedUrl: supabase.storage.from('memories').getPublicUrl(m.storage_path).data.publicUrl
-            }))
-            setMemories(mappedMemories)
-            try { localStorage.setItem('our_universe_memories', JSON.stringify(mappedMemories)) } catch {}
-
-            // Save to IndexedDB in background so offline access works immediately
-            for (const item of mappedMemories) {
-              saveOfflineMedia(item.id, null, item).catch(() => {})
-            }
-          }
-
-          if (notes && notes.length > 0) {
-            try { localStorage.setItem('our_universe_love_notes', JSON.stringify(notes)) } catch {}
-          }
-          if (dates && dates.length > 0) {
-            try { localStorage.setItem('our_universe_special_dates', JSON.stringify(dates)) } catch {}
-          }
-
-          // Register in space_members in Supabase so partner link is permanent
-          if (configured && supabase) {
-            supabase.from('space_members').upsert({
-              space_id: foundSpace.id,
-              user_id: userId,
-              phone: session?.user?.phone || '7287868393',
-              role: 'partner'
-            }).then(null, () => {})
-          }
-
-          setMembers([
-            { user_id: foundSpace.owner_id || 'owner', phone: foundSpace.owner_phone || '9652466818', role: 'owner', joined_at: foundSpace.created_at || new Date().toISOString() },
-            { user_id: userId, phone: session?.user?.phone || 'partner', role: 'member', joined_at: new Date().toISOString() }
-          ])
-
-          setShowJoin(false)
-          setJoinCode('')
-          setActiveAlbumView(null)
-          setActiveTab('albums')
-          setNotice(`✨ Welcome to ${foundSpace.name || 'Our Universe'}! All ${mappedMemories.length} memories & ${finalAlbums.length} chapters are ready.`)
+        const { data: authData } = await supabase.auth.getUser()
+        const authUid = authData?.user?.id || session?.user?.id
+        if (!authUid) {
+          setError('Please sign in first to accept a partner invitation.')
           return
         }
+
+        // Strict 3-state backend RPC: only accepts valid, non-expired, non-revoked INVITATION PENDING codes
+        const { data: acceptResult, error: acceptErr } = await supabase.rpc('accept_partner_invitation', {
+          p_invite_code: cleanCode
+        })
+
+        if (acceptErr || !acceptResult?.space) {
+          setError(acceptErr?.message || `Invalid, expired, or revoked invitation code "${cleanCode}".`)
+          return
+        }
+
+        const foundSpace = acceptResult.space
+        const persistedSpace = { ...foundSpace, authorized_user_id: authUid }
+
+        setOfflineNamespace(authUid, persistedSpace.id)
+        await downloadManager.resetForAccountSwitch(authUid, persistedSpace.id)
+        try {
+          localStorage.setItem('our_universe_active_space', JSON.stringify(persistedSpace))
+        } catch {}
+        setSpace(persistedSpace)
+
+        // Fetch authorized albums & memories for the newly accepted space using private signed URLs
+        const [
+          { data: alb },
+          { data: mem }
+        ] = await Promise.all([
+          supabase.from('albums').select('*').eq('space_id', foundSpace.id).order('created_at', { ascending: true }),
+          supabase.from('memories').select('*').eq('space_id', foundSpace.id).neq('media_type', 'chat_msg').neq('media_type', 'love_note').order('created_at', { ascending: false }).range(0, 1999)
+        ])
+
+        const albMap = new Map()
+        DEFAULT_ALBUMS.forEach(a => albMap.set(a.id, a))
+        ;(alb || []).forEach(a => albMap.set(a.id, a))
+        const finalAlbums = Array.from(albMap.values())
+        setAlbums(finalAlbums)
+        try { localStorage.setItem(getScopedStorageKey('our_universe_albums', authUid, foundSpace.id), JSON.stringify(finalAlbums)) } catch {}
+
+        let mappedMemories = []
+        if (mem && mem.length > 0) {
+          const signedMap = await storageAdapter.getSignedMediaUrlsBatch(mem.map(m => m.storage_path).filter(Boolean))
+          mappedMemories = mem.map(m => ({
+            ...m,
+            signedUrl: signedMap.get(m.storage_path) || ''
+          }))
+          setMemories(mappedMemories)
+          try { localStorage.setItem(getScopedStorageKey('our_universe_memories', authUid, foundSpace.id), JSON.stringify(mappedMemories)) } catch {}
+        }
+
+        setShowJoin(false)
+        setJoinCode('')
+        setActiveAlbumView(null)
+        setActiveTab('albums')
+        setNotice(`✨ Invitation accepted! Welcome to ${foundSpace.name || 'Our Universe'} (${mappedMemories.length} memories ready).`)
+        return
       } catch (err) {
-        console.warn('Join space cloud query notice:', err)
+        console.warn('Join space invitation error:', err)
+        setError(err?.message || 'Unable to verify partner invitation.')
+        return
       }
     }
+
+    setError('Cloud connection is required to verify partner invitations.')
+    return
 
     const spaces = JSON.parse(localStorage.getItem('our_universe_spaces') || '{}')
     const users = JSON.parse(localStorage.getItem('our_universe_users') || '[]')
@@ -4353,15 +4296,24 @@ export default function App() {
   }
 
   async function signOut() {
+    // 1. Clear all in-memory state, realtime subscriptions, signed URL cache & session caches
     try {
-      localStorage.removeItem('our_universe_current_user')
-      localStorage.removeItem('our_universe_active_space')
-      localStorage.removeItem('our_universe_memories')
+      clearSessionLocalCaches()
+      clearOfflineNamespace()
+      storageAdapter.clearSignedUrlCache()
+      await downloadManager.resetForAccountSwitch(null, null)
+      if (configured && supabase) {
+        supabase.removeAllChannels()
+      }
     } catch {}
     setSession(null)
     setSpace(null)
     setMemories([])
     setAlbums(DEFAULT_ALBUMS)
+    setMembers([])
+    setChatMessages([])
+    setReactionsMap({})
+    setCommentsMap({})
     setShowWelcome(true)
     setAuthStep('phone')
     setPhone('')
@@ -4380,7 +4332,7 @@ export default function App() {
         await supabase.auth.signOut()
       } catch {}
     }
-    setNotice('Signed out.')
+    setNotice('Signed out securely. Offline vault locked.')
   }
 
   const moodStyle = {
@@ -5976,32 +5928,30 @@ export default function App() {
       }
     }
 
-    function handleRevokePartnerInvite() {
+    async function handleRevokePartnerInvite() {
       if (!window.confirm('Revoke current partner invite code and generate a new code?\n\nAnyone holding the previous code will no longer be able to use it to join.')) {
         return
       }
-      const currentPhone = session?.user?.phone || '9652466818'
-      const randomSuffix = Math.random().toString(36).substring(2, 4).toUpperCase()
-      const baseCode = generateUniqueInviteCode(currentPhone)
-      const freshCode = baseCode.slice(0, 7) + randomSuffix
-
-      const updatedSpace = {
-        ...space,
-        invite_code: freshCode,
-        updated_at: new Date().toISOString()
-      }
-      setSpace(updatedSpace)
-      try {
-        localStorage.setItem('our_universe_active_space', JSON.stringify(updatedSpace))
-        const spaces = JSON.parse(localStorage.getItem('our_universe_spaces') || '{}')
-        spaces[updatedSpace.id] = updatedSpace
-        localStorage.setItem('our_universe_spaces', JSON.stringify(spaces))
-      } catch {}
-
       if (configured && supabase && space?.id) {
-        supabase.from('spaces').update({ invite_code: freshCode }).eq('id', space.id).catch(() => {})
+        try {
+          const { data: invRow, error: invErr } = await supabase.rpc('create_partner_invitation', {
+            p_space_id: space.id,
+            p_recipient_email: null
+          })
+          if (!invErr && invRow?.invite_code) {
+            const updatedSpace = {
+              ...space,
+              invite_code: invRow.invite_code,
+              updated_at: new Date().toISOString()
+            }
+            setSpace(updatedSpace)
+            try { localStorage.setItem('our_universe_active_space', JSON.stringify(updatedSpace)) } catch {}
+            setNotice(`New pending invitation code: ${invRow.invite_code} (expires in 7 days). Previous invitations revoked.`)
+            return
+          }
+        } catch {}
       }
-      setNotice(`New invite code generated: ${freshCode}! Previous invitation revoked.`)
+      setError('Unable to refresh invite code. Ensure you are the space owner.')
     }
 
     const userPhone = session?.user?.phone || '+91 98765 43210'

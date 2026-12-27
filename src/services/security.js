@@ -1,7 +1,14 @@
 /**
  * Security, Access Control & Validation Service
- * Prevents IDOR, XSS, unauthorized access, and malicious uploads.
+ * Enforces strict auth.uid() ownership, 3-state partner authorization,
+ * account-scoped local cache keys, XSS sanitization, and upload validation.
  */
+
+export const PARTNERSHIP_STATUS = {
+  NOT_INVITED: 'NOT INVITED',
+  PENDING: 'INVITATION PENDING',
+  ACCEPTED: 'INVITATION ACCEPTED'
+}
 
 // Allowed MIME types
 const ALLOWED_MIME_TYPES = new Set([
@@ -46,26 +53,109 @@ export function validateMediaFile(file) {
 }
 
 /**
- * Verify if a phone number or user is authorized to access a couple's space
+ * Strict auth.uid()-based space access check.
+ * Never trusts email/phone/display names alone as authorization.
+ */
+export function verifyAuthUidSpaceAccess(authUserId, space, partnerships = []) {
+  if (!authUserId || !space || space.quarantined) return false
+  const uid = String(authUserId).trim()
+  if (!uid) return false
+
+  // 1. Verified owner match
+  if (space.owner_auth_id && String(space.owner_auth_id) === uid) {
+    return true
+  }
+
+  // 2. Active, accepted, non-revoked partnership for this space
+  if (Array.isArray(partnerships)) {
+    const active = partnerships.some(p =>
+      p &&
+      p.space_id === space.id &&
+      p.invitation_status === PARTNERSHIP_STATUS.ACCEPTED &&
+      !p.revoked_at &&
+      p.user_b_id &&
+      (String(p.user_a_id) === uid || String(p.user_b_id) === uid)
+    )
+    if (active) return true
+  }
+
+  return false
+}
+
+/**
+ * Legacy-compatible helper (prefer verifyAuthUidSpaceAccess for all auth-gated checks)
  */
 export function verifySpaceAccess(userPhone, space) {
   if (!userPhone || !space) return false
   const cleanPhone = String(userPhone).replace(/[\s\-\(\)\+]/g, '').slice(-10)
   const ownerPhone = String(space.owner_phone || '').replace(/[\s\-\(\)\+]/g, '').slice(-10)
 
-  // 1. Direct owner match
-  if (cleanPhone === ownerPhone) return true
+  if (cleanPhone && ownerPhone && cleanPhone === ownerPhone) return true
 
-  // 2. Member list check
   const members = Array.isArray(space.members) ? space.members : []
   const isMember = members.some(m => {
     const mPhone = String(m.phone || '').replace(/[\s\-\(\)\+]/g, '').slice(-10)
-    return mPhone === cleanPhone
+    return cleanPhone && mPhone === cleanPhone
   })
-  if (isMember) return true
+  return isMember
+}
 
-  // 3. Invite code check
-  return false
+/**
+ * Build strictly account-scoped localStorage key so two users on the same device
+ * can NEVER read each other's cached memories, albums, notes, dates, or notifications.
+ */
+export function getScopedStorageKey(baseKey, userId, spaceId = '') {
+  const safeUser = String(userId || 'anon').replace(/[^a-zA-Z0-9_-]/g, '_')
+  const safeSpace = spaceId ? '_' + String(spaceId).replace(/[^a-zA-Z0-9_-]/g, '_') : ''
+  return `${baseKey}__u_${safeUser}${safeSpace}`
+}
+
+/**
+ * Clear all global & user-scoped session caches on logout or account switch.
+ * Never deletes cloud data or another user's separate namespaced IndexedDB.
+ */
+export function clearSessionLocalCaches(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
+  if (!storage) return
+  const globalKeysToRemove = [
+    'our_universe_current_user',
+    'our_universe_active_space',
+    'our_universe_memories',
+    'our_universe_albums',
+    'our_universe_love_notes',
+    'our_universe_special_dates',
+    'our_universe_notifications',
+    'our_universe_call_logs',
+    'our_universe_users',
+    'our_universe_spaces',
+    'our_universe_user_space',
+    'our_universe_relationship_start',
+    'our_universe_anniversary_date'
+  ]
+  for (const key of globalKeysToRemove) {
+    try { storage.removeItem(key) } catch {}
+  }
+
+  // Also clear any space/user-scoped transient metadata keys for the current session
+  try {
+    const keysToDelete = []
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i)
+      if (k && (
+        k.startsWith('our_universe_memories_') ||
+        k.startsWith('our_universe_albums_') ||
+        k.startsWith('our_universe_love_notes_') ||
+        k.startsWith('our_universe_special_dates_') ||
+        k.startsWith('our_universe_notifications_') ||
+        k.startsWith('our_universe_chat_') ||
+        k.startsWith('our_universe_call_logs_')
+      )) {
+        keysToDelete.push(k)
+      }
+    }
+    for (const k of keysToDelete) {
+      storage.removeItem(k)
+    }
+  } catch {}
 }
 
 /**

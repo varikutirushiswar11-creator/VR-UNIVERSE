@@ -1,14 +1,10 @@
 /**
- * Storage Abstraction Layer for Our Little Universe
- * Designed to scale from Supabase Storage toward 1 TB with Cloudflare R2 / S3 adapters.
- *
- * 1 TB Storage Cost Architecture Note:
- * - Supabase Free: 1 GB included.
- * - Cloudflare R2: 10 GB free forever, zero egress bandwidth fees, $0.015/GB/month ($15/month for 1 TB).
- * - S3/Backblaze B2: $0.006/GB/month ($6/month for 1 TB).
+ * Secure Storage Abstraction Layer for Our Little Universe
+ * Enforces private Supabase Storage bucket access using short-lived signed URLs
+ * and authenticated session verification. Never exposes public unauthenticated URLs.
  */
 
-import { supabase } from '../supabase'
+import { supabase } from '../supabase.js'
 
 export const STORAGE_BACKENDS = {
   SUPABASE: 'supabase',
@@ -16,24 +12,50 @@ export const STORAGE_BACKENDS = {
   LOCAL: 'local_indexeddb'
 }
 
+const DEFAULT_SIGNED_URL_TTL_SECONDS = 3600 // 1 hour
+
 class StorageService {
   constructor() {
-    this.currentBackend = import.meta.env.VITE_STORAGE_BACKEND || STORAGE_BACKENDS.SUPABASE
+    this.currentBackend = import.meta?.env?.VITE_STORAGE_BACKEND || STORAGE_BACKENDS.SUPABASE
     this.bucketName = 'memories'
+    // In-memory cache: storagePath -> { url, expiresAtMs }
+    this.signedUrlCache = new Map()
   }
 
   /**
-   * Upload a file or blob to storage with timeout safety & duplicate protection
+   * Clear all cached signed URLs (must be called on logout / account switch)
+   */
+  clearSignedUrlCache() {
+    this.signedUrlCache.clear()
+  }
+
+  /**
+   * Normalize storage path and block path-traversal attempts
+   */
+  sanitizeStoragePath(storagePath) {
+    if (!storagePath) return ''
+    return String(storagePath).replace(/\.\.+/g, '').replace(/\/{2,}/g, '/').replace(/^\/+/, '')
+  }
+
+  /**
+   * Upload a file or blob to private storage with authenticated session check
    */
   async uploadMedia(fileOrBlob, storagePath, mimeType = 'image/jpeg', options = {}) {
     if (!supabase) {
       throw new Error('Cloud storage provider is not configured.')
     }
 
-    const cleanPath = String(storagePath).replace(/^\/+/, '')
+    const { data: sessionData } = await supabase.auth.getSession()
+    if (!sessionData?.session?.user?.id) {
+      throw new Error('Authentication required before uploading media.')
+    }
+
+    const cleanPath = this.sanitizeStoragePath(storagePath)
+    if (!cleanPath || !cleanPath.includes('/')) {
+      throw new Error('Invalid storage path: must be scoped inside an authorized space folder.')
+    }
     const contentType = mimeType || fileOrBlob.type || 'image/jpeg'
 
-    // Wrap with 45s timeout promise
     const uploadPromise = supabase.storage.from(this.bucketName).upload(cleanPath, fileOrBlob, {
       contentType,
       upsert: options.upsert !== false
@@ -43,41 +65,114 @@ class StorageService {
       setTimeout(() => reject(new Error('Storage upload timed out after 45 seconds')), 45000)
     )
 
-    const { data, error } = await Promise.race([uploadPromise, timeoutPromise])
+    const { error } = await Promise.race([uploadPromise, timeoutPromise])
     if (error && !error.message?.includes('already exists') && error.statusCode !== 409) {
       throw error
     }
+
+    const signedUrl = await this.getSignedMediaUrl(cleanPath)
 
     return {
       success: true,
       path: cleanPath,
       backend: this.currentBackend,
-      publicUrl: this.getMediaUrl(cleanPath)
+      signedUrl
     }
   }
 
   /**
-   * Retrieve authorized public/signed URL for media
+   * Retrieve a short-lived signed URL for private storage media.
+   * Returns '' if unauthenticated or unauthorized.
    */
-  getMediaUrl(storagePath) {
+  async getSignedMediaUrl(storagePath, expiresInSeconds = DEFAULT_SIGNED_URL_TTL_SECONDS) {
     if (!storagePath) return ''
-    if (storagePath.startsWith('http://') || storagePath.startsWith('https://') || storagePath.startsWith('blob:')) {
+    if (storagePath.startsWith('blob:') || storagePath.startsWith('data:')) {
       return storagePath
     }
-    const cleanPath = String(storagePath).replace(/^\/+/, '')
-    if (supabase) {
-      const { data } = supabase.storage.from(this.bucketName).getPublicUrl(cleanPath)
-      return data?.publicUrl || ''
+    const cleanPath = this.sanitizeStoragePath(storagePath)
+    if (!cleanPath || !supabase) return ''
+
+    const cached = this.signedUrlCache.get(cleanPath)
+    const now = Date.now()
+    if (cached && cached.expiresAtMs - 60000 > now) {
+      return cached.url
     }
-    return ''
+
+    try {
+      const { data, error } = await supabase.storage
+        .from(this.bucketName)
+        .createSignedUrl(cleanPath, expiresInSeconds)
+
+      if (error || !data?.signedUrl) {
+        return ''
+      }
+
+      this.signedUrlCache.set(cleanPath, {
+        url: data.signedUrl,
+        expiresAtMs: now + expiresInSeconds * 1000
+      })
+      return data.signedUrl
+    } catch {
+      return ''
+    }
   }
 
   /**
-   * Delete media object from storage
+   * Batch-sign multiple storage paths in one API call for fast gallery loading
+   */
+  async getSignedMediaUrlsBatch(storagePaths = [], expiresInSeconds = DEFAULT_SIGNED_URL_TTL_SECONDS) {
+    const result = new Map()
+    if (!supabase || !Array.isArray(storagePaths) || storagePaths.length === 0) {
+      return result
+    }
+
+    const now = Date.now()
+    const missing = []
+    for (const rawPath of storagePaths) {
+      const cleanPath = this.sanitizeStoragePath(rawPath)
+      if (!cleanPath) continue
+      const cached = this.signedUrlCache.get(cleanPath)
+      if (cached && cached.expiresAtMs - 60000 > now) {
+        result.set(rawPath, cached.url)
+      } else if (!cleanPath.startsWith('http://') && !cleanPath.startsWith('https://') && !cleanPath.startsWith('blob:')) {
+        missing.push(cleanPath)
+      }
+    }
+
+    if (missing.length === 0) return result
+
+    // Supabase createSignedUrls accepts chunks of paths
+    const CHUNK_SIZE = 100
+    for (let i = 0; i < missing.length; i += CHUNK_SIZE) {
+      const chunk = missing.slice(i, i + CHUNK_SIZE)
+      try {
+        const { data, error } = await supabase.storage
+          .from(this.bucketName)
+          .createSignedUrls(chunk, expiresInSeconds)
+        if (!error && Array.isArray(data)) {
+          for (const entry of data) {
+            if (entry?.path && entry?.signedUrl) {
+              this.signedUrlCache.set(entry.path, {
+                url: entry.signedUrl,
+                expiresAtMs: now + expiresInSeconds * 1000
+              })
+              result.set(entry.path, entry.signedUrl)
+            }
+          }
+        }
+      } catch {}
+    }
+
+    return result
+  }
+
+  /**
+   * Delete media object from private storage (enforced by storage.objects owner-only RLS)
    */
   async deleteMedia(storagePath) {
     if (!storagePath || !supabase) return false
-    const cleanPath = String(storagePath).replace(/^\/+/, '')
+    const cleanPath = this.sanitizeStoragePath(storagePath)
+    this.signedUrlCache.delete(cleanPath)
     try {
       const { error } = await supabase.storage.from(this.bucketName).remove([cleanPath])
       return !error
@@ -107,7 +202,7 @@ class StorageService {
       remainingGB: remainingGB,
       percentOf1TB: percentUsed,
       backend: this.currentBackend,
-      tierRecommendation: totalGB > 1 ? 'Cloudflare R2 (Zero egress fees · $15/TB/mo)' : 'Supabase Free Tier (Active)'
+      tierRecommendation: totalGB > 1 ? 'Cloudflare R2 (Zero egress fees · $15/TB/mo)' : 'Supabase Private Storage (Active)'
     }
   }
 }
